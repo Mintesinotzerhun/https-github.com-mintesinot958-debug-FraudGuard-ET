@@ -41,6 +41,7 @@ class BackendApi {
     final request = switch (method) {
       'GET' => http.get(uri, headers: _headers),
       'POST' => http.post(uri, headers: _headers, body: jsonEncode(body)),
+      'PUT' => http.put(uri, headers: _headers, body: jsonEncode(body)),
       'PATCH' => http.patch(uri, headers: _headers, body: jsonEncode(body)),
       'DELETE' => http.delete(uri, headers: _headers),
       _ =>

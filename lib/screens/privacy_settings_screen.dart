@@ -27,6 +27,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   }
 
   Future<void> _saveTrainingConsent(bool value) async {
+    setState(() => _busy = true);
     try {
       final settings = await BackendApi.instance.updatePrivacySettings(
         fraudModelTrainingConsent: value,
@@ -43,6 +44,8 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
           SnackBar(content: Text(error.message)),
         );
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -52,6 +55,24 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
       final data = await BackendApi.instance.exportPersonalData();
       if (!mounted) return;
       final formatted = const JsonEncoder.withIndent('  ').convert(data);
+      final account = data['account'] is Map<String, dynamic>
+          ? data['account'] as Map<String, dynamic>
+          : const <String, dynamic>{};
+      final privacySettings = data['privacy_settings'] is Map<String, dynamic>
+          ? data['privacy_settings'] as Map<String, dynamic>
+          : const <String, dynamic>{};
+      const categories = <(String, String)>[
+        ('transactions', 'export_transactions'),
+        ('community_reports', 'export_community_reports'),
+        ('feedback', 'export_feedback'),
+        ('escalations', 'export_escalations'),
+        ('evidence', 'export_evidence'),
+        ('sessions', 'export_sessions'),
+        ('notifications', 'export_notifications'),
+        ('provider_verification_history', 'export_provider_checks'),
+        ('expected_payments', 'export_expected_payments'),
+        ('data_requests', 'export_data_requests'),
+      ];
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -59,7 +80,43 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
           content: SizedBox(
             width: 600,
             child: SingleChildScrollView(
-              child: SelectableText(formatted),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(L.t('export_summary_description')),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.person_outline),
+                    title: Text(L.t('export_account')),
+                    subtitle: Text(
+                      '${account['email'] ?? ''} • ${account['role'] ?? ''}',
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.privacy_tip_outlined),
+                    title: Text(L.t('model_training_consent')),
+                    subtitle: Text(
+                      privacySettings['fraud_model_training_consent'] == true
+                          ? L.t('enabled')
+                          : L.t('disabled'),
+                    ),
+                  ),
+                  const Divider(),
+                  for (final (field, label) in categories)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(L.t(label)),
+                      trailing: Text(
+                        '${data[field] is List ? (data[field] as List).length : 0}',
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Text(L.t('export_json_hint')),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -78,7 +135,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 }
               },
               icon: const Icon(Icons.copy),
-              label: Text(L.t('copy_data')),
+              label: Text(L.t('copy_json')),
             ),
           ],
         ),

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:eth_fraud_guard/main.dart';
 import 'package:eth_fraud_guard/l10n.dart';
 import 'package:eth_fraud_guard/screens/onboarding_screen.dart';
@@ -6,6 +8,8 @@ import 'package:eth_fraud_guard/services/backend_api.dart';
 import 'package:eth_fraud_guard/widgets/risk_flag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -23,6 +27,42 @@ void main() {
     final preferences = await SharedPreferences.getInstance();
     expect(BackendApi.baseUrl, 'https://fraudguard-et-1.onrender.com');
     expect(preferences.containsKey('api_base_url'), isFalse);
+  });
+
+  test('privacy consent update is sent with PUT', () async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (request.url.path == '/auth/login') {
+        return http.Response(
+          jsonEncode({
+            'access_token': 'test-token',
+            'user': {'id': 1, 'email': 'test@example.com', 'role': 'user'},
+          }),
+          200,
+        );
+      }
+      return http.Response(
+        jsonEncode({'detail': 'End the test session.'}),
+        401,
+      );
+    });
+
+    await http.runWithClient(() async {
+      await BackendApi.instance.login('test@example.com', 'password');
+      await expectLater(
+        BackendApi.instance
+            .updatePrivacySettings(fraudModelTrainingConsent: true),
+        throwsA(isA<ApiException>()),
+      );
+    }, () => client);
+
+    expect(requests.map((request) => request.method), ['POST', 'PUT']);
+    expect(requests.last.headers['authorization'], 'Bearer test-token');
+    expect(
+      jsonDecode(requests.last.body),
+      {'fraud_model_training_consent': true},
+    );
   });
 
   testWidgets(
