@@ -1,5 +1,7 @@
 """Configurable rule checks shared by payment, receipt, and SMS submissions."""
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import os
 import re
 import ipaddress
@@ -12,9 +14,12 @@ class Finding:
     name: str
     severity: str
     explanation: str
+    points_override: int | None = None
 
     @property
     def points(self) -> int:
+        if self.points_override is not None:
+            return self.points_override
         return {"low": 5, "medium": 15, "high": 30}[self.severity]
 
     def as_dict(self) -> dict[str, str | int]:
@@ -31,6 +36,253 @@ def classify(findings: list[Finding], base_score: int = 0) -> tuple[int, str, st
 
 def _finding(rule_id: str, name: str, severity: str, explanation: str) -> Finding:
     return Finding(rule_id, name, severity, explanation)
+
+
+@dataclass(frozen=True)
+class IntelligenceIndicator:
+    indicator_type: str
+    value: str
+    provider: str | None
+    risk_level: str
+    status: str
+    source_verified: bool
+    expires_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class IntelligenceAssessment:
+    findings: list[Finding]
+    matched_indicator_count: int
+    confirmed_indicator_count: int
+
+
+def _normalize_phone(value: str) -> str:
+    digits = re.sub(r"\D", "", value)
+    if digits.startswith("00251"):
+        digits = digits[2:]
+    if digits.startswith("0") and len(digits) == 10:
+        digits = "251" + digits[1:]
+    elif len(digits) == 9 and digits[0] in "79":
+        digits = "251" + digits
+    return digits if re.fullmatch(r"251[79]\d{8}", digits) else ""
+
+
+def _normalize_account(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+
+def _normalize_provider(value: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (value or "").casefold())
+
+
+def _normalize_url(value: str) -> str | None:
+    candidate = value.strip().rstrip(_TRAILING_URL_PUNCTUATION)
+    if not candidate:
+        return None
+    try:
+        parsed = urlparse(candidate if "://" in candidate else "https://" + candidate)
+        host = (parsed.hostname or "").encode("idna").decode("ascii").lower().rstrip(".")
+    except (UnicodeError, ValueError):
+        return None
+    return host[4:] if host.startswith("www.") else host or None
+
+
+def _normalize_reference(value: str) -> str:
+    return value.strip().casefold()
+
+
+def _normalize_identity(value: str) -> str:
+    return re.sub(r"[^\w]", "", value.casefold(), flags=re.UNICODE)
+
+
+def extract_fraud_indicators_from_text(text: str) -> dict[str, list[str]]:
+    return {
+        "phone": [
+            match.group(0)
+            for match in re.finditer(
+                r"(?<!\d)(?:\+?251|00251|0)?[79]\d{8}(?!\d)", text
+            )
+        ],
+        "url": [
+            match.rstrip(_TRAILING_URL_PUNCTUATION)
+            for match in _URL_CANDIDATE.findall(text)
+        ],
+        "account": re.findall(
+            r"(?:account(?:\s*(?:number|no\.?))?|a/c)\s*[:#-]?\s*"
+            r"([A-Z0-9-]{6,32})\b",
+            text,
+            re.I,
+        ),
+        "reference": re.findall(r"\b[A-Z0-9][A-Z0-9_-]{7,23}\b", text, re.I),
+    }
+
+
+def fraud_intelligence_rules(
+    *,
+    indicators: Sequence[IntelligenceIndicator],
+    providers: Sequence[str] = (),
+    phones: Sequence[str] = (),
+    accounts: Sequence[str] = (),
+    urls: Sequence[str] = (),
+    references: Sequence[str] = (),
+    identities: Sequence[str] = (),
+    now: datetime | None = None,
+) -> IntelligenceAssessment:
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+
+    provider_keys = {_normalize_provider(provider) for provider in providers}
+    provider_keys.discard("")
+    phone_keys = {_normalize_phone(phone) for phone in phones}
+    account_keys = {_normalize_account(account) for account in accounts}
+    url_keys = {_normalize_url(url) for url in urls}
+    url_keys.discard(None)
+    reference_keys = {_normalize_reference(reference) for reference in references}
+    identity_keys = {_normalize_identity(identity) for identity in identities}
+
+    normalized_indicators: dict[tuple[str, str, str], IntelligenceIndicator] = {}
+    for indicator in indicators:
+        if indicator.status != "active":
+            continue
+        expires_at = indicator.expires_at
+        if expires_at is not None:
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= current_time:
+                continue
+
+        indicator_type = indicator.indicator_type
+        if indicator_type == "phone":
+            value_key = _normalize_phone(indicator.value)
+            provider_key = ""
+        elif indicator_type == "account":
+            value_key = _normalize_account(indicator.value)
+            provider_key = _normalize_provider(indicator.provider)
+        elif indicator_type == "url":
+            value_key = _normalize_url(indicator.value) or ""
+            provider_key = ""
+        elif indicator_type == "reference":
+            value_key = _normalize_reference(indicator.value)
+            provider_key = ""
+        elif indicator_type in {"identity", "merchant"}:
+            indicator_type = "identity"
+            value_key = _normalize_identity(indicator.value)
+            provider_key = ""
+        else:
+            continue
+        if not value_key or (indicator_type == "account" and not provider_key):
+            continue
+
+        key = (indicator_type, value_key, provider_key)
+        prior = normalized_indicators.get(key)
+        if prior is None or (
+            indicator.source_verified and not prior.source_verified
+        ) or (
+            indicator.risk_level == "high" and prior.risk_level != "high"
+        ):
+            normalized_indicators[key] = IntelligenceIndicator(
+                indicator_type=indicator_type,
+                value=value_key,
+                provider=provider_key or None,
+                risk_level=indicator.risk_level,
+                status=indicator.status,
+                source_verified=indicator.source_verified,
+                expires_at=indicator.expires_at,
+            )
+
+    grouped: dict[str, dict[str, set[tuple[str, str, str]]]] = {
+        "phone": {"confirmed": set(), "suspected": set()},
+        "account": {"confirmed": set(), "suspected": set()},
+        "url": {"confirmed": set()},
+        "reference": {"confirmed": set()},
+        "identity": {"reported": set()},
+    }
+    matched_keys: set[tuple[str, str, str]] = set()
+    confirmed_keys: set[tuple[str, str, str]] = set()
+
+    for key, indicator in normalized_indicators.items():
+        kind, value, provider_key = key
+        if kind == "phone" and value in phone_keys:
+            bucket = (
+                "confirmed"
+                if indicator.risk_level == "high" and indicator.source_verified
+                else "suspected"
+            )
+        elif (
+            kind == "account"
+            and value in account_keys
+            and provider_key in provider_keys
+        ):
+            bucket = (
+                "confirmed"
+                if indicator.risk_level == "high" and indicator.source_verified
+                else "suspected"
+            )
+        elif kind == "url" and value in url_keys:
+            bucket = (
+                "confirmed"
+                if indicator.risk_level == "high" and indicator.source_verified
+                else None
+            )
+        elif kind == "reference" and value in reference_keys:
+            bucket = (
+                "confirmed"
+                if indicator.risk_level == "high" and indicator.source_verified
+                else None
+            )
+        elif kind == "identity" and value in identity_keys:
+            bucket = "reported"
+        else:
+            continue
+        if bucket is None:
+            continue
+        grouped[kind][bucket].add(key)
+        matched_keys.add(key)
+        if indicator.risk_level == "high" and indicator.source_verified:
+            confirmed_keys.add(key)
+
+    findings: list[Finding] = []
+    rule_config = (
+        ("phone", "confirmed", "FI-R18", "Confirmed Fraudulent Phone", 40),
+        ("account", "confirmed", "FI-R19", "Confirmed Fraudulent Account", 50),
+        ("url", "confirmed", "FI-R20", "Known Malicious URL", 40),
+        ("reference", "confirmed", "FI-R21", "Known Fraudulent Transaction", 50),
+        ("identity", "reported", "FI-R22", "Reported Suspicious Identity", 20),
+        ("phone", "suspected", "FI-R23", "Suspected Fraud Phone", 15),
+        ("account", "suspected", "FI-R24", "Suspected Fraud Account", 20),
+    )
+    for kind, bucket, rule_id, name, points_each in rule_config:
+        matches = grouped[kind][bucket]
+        if matches:
+            findings.append(Finding(
+                rule_id=rule_id,
+                name=name,
+                severity="high" if bucket == "confirmed" else "medium",
+                explanation=(
+                    f"{len(matches)} {bucket} fraud-intelligence "
+                    f"{kind} indicator(s) matched."
+                ),
+                points_override=points_each * len(matches),
+            ))
+
+    if len(matched_keys) > 1:
+        findings.append(Finding(
+            rule_id="FI-R25",
+            name="Multiple Fraud-Intelligence Indicators",
+            severity="medium",
+            explanation=(
+                f"{len(matched_keys)} distinct fraud-intelligence indicators "
+                "matched this transaction."
+            ),
+            points_override=10,
+        ))
+
+    return IntelligenceAssessment(
+        findings=findings,
+        matched_indicator_count=len(matched_keys),
+        confirmed_indicator_count=len(confirmed_keys),
+    )
 
 
 def payment_rules(*, provider: str | None, reference: str | None, amount: float,

@@ -450,6 +450,11 @@ class BackendApi {
     return data.cast<Map<String, dynamic>>();
   }
 
+  Future<List<Map<String, dynamic>>> adminMerchantProfiles() async {
+    final data = await _request('GET', '/admin/merchants') as List<dynamic>;
+    return data.cast<Map<String, dynamic>>();
+  }
+
   Future<Map<String, dynamic>> createMerchantProfile({
     required String merchantSlug,
     required String merchantName,
@@ -464,6 +469,26 @@ class BackendApi {
         'merchant_name': merchantName,
         if (provider != null) 'provider': provider,
         'verified_destination': verifiedDestination,
+      },
+    ) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> updateMerchantProfile(
+    String merchantSlug, {
+    String? merchantName,
+    String? provider,
+    String? verifiedDestination,
+    bool? active,
+  }) async {
+    return await _request(
+      'PATCH',
+      '/admin/merchants/${Uri.encodeComponent(merchantSlug)}',
+      body: {
+        if (merchantName != null) 'merchant_name': merchantName,
+        if (provider != null) 'provider': provider,
+        if (verifiedDestination != null)
+          'verified_destination': verifiedDestination,
+        if (active != null) 'active': active,
       },
     ) as Map<String, dynamic>;
   }
@@ -507,7 +532,14 @@ class BackendApi {
       required int accountAgeDays,
       required int transactions24h,
       required bool newRecipient,
-      required bool simChanged}) async {
+      required bool simChanged,
+      String? provider,
+      String? phoneNumber,
+      String? accountNumber,
+      String? reference,
+      String? transactionUrl,
+      String? senderIdentity,
+      String? recipientIdentity}) async {
     return await _request('POST', '/transactions/score', body: {
       'amount': amount,
       'hour': hour,
@@ -515,6 +547,20 @@ class BackendApi {
       'transactions_24h': transactions24h,
       'new_recipient': newRecipient,
       'sim_changed': simChanged,
+      if (provider != null && provider.trim().isNotEmpty)
+        'provider': provider.trim(),
+      if (phoneNumber != null && phoneNumber.trim().isNotEmpty)
+        'phone_number': phoneNumber.trim(),
+      if (accountNumber != null && accountNumber.trim().isNotEmpty)
+        'account_number': accountNumber.trim(),
+      if (reference != null && reference.trim().isNotEmpty)
+        'reference': reference.trim(),
+      if (transactionUrl != null && transactionUrl.trim().isNotEmpty)
+        'transaction_url': transactionUrl.trim(),
+      if (senderIdentity != null && senderIdentity.trim().isNotEmpty)
+        'sender_identity': senderIdentity.trim(),
+      if (recipientIdentity != null && recipientIdentity.trim().isNotEmpty)
+        'recipient_identity': recipientIdentity.trim(),
     }) as Map<String, dynamic>;
   }
 

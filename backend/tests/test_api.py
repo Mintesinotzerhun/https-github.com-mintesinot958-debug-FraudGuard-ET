@@ -580,6 +580,7 @@ class ApiTests(unittest.TestCase):
     def test_verified_merchant_profiles_control_qr_destinations(self) -> None:
         with patch("app.main.settings", SimpleNamespace(admin_emails=frozenset({"merchant-admin@example.com"}))):
             admin_token = self.register("merchant-admin@example.com")
+        user_token = self.register("merchant-user@example.com")
         created = self.client.post(
             "/admin/merchants",
             headers={"Authorization": f"Bearer {admin_token}"},
@@ -594,6 +595,17 @@ class ApiTests(unittest.TestCase):
         public = self.client.get("/merchants/verified")
         self.assertEqual(public.status_code, 200)
         self.assertEqual(public.json()[0]["merchant_slug"], "verified-market")
+        managed = self.client.get(
+            "/admin/merchants",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        self.assertEqual(managed.status_code, 200, managed.text)
+        self.assertEqual(managed.json()[0]["merchant_slug"], "verified-market")
+        forbidden = self.client.get(
+            "/admin/merchants",
+            headers={"Authorization": f"Bearer {user_token}"},
+        )
+        self.assertEqual(forbidden.status_code, 403)
 
         updated = self.client.patch(
             "/admin/merchants/verified-market",
@@ -604,6 +616,83 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(updated.json()["active"], False)
         public_after_disable = self.client.get("/merchants/verified")
         self.assertEqual(public_after_disable.json(), [])
+        managed_after_disable = self.client.get(
+            "/admin/merchants",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        self.assertEqual(managed_after_disable.json()[0]["active"], False)
+
+    @patch("app.main.verify_with_cheki")
+    def test_receipt_qr_compares_against_selected_active_merchant(
+        self, verify
+    ) -> None:
+        from app.cheki import ChekiResult
+
+        with patch(
+            "app.main.settings",
+            SimpleNamespace(admin_emails=frozenset({"qr-admin@example.com"})),
+        ):
+            admin_token = self.register("qr-admin@example.com")
+        user_token = self.register("qr-user@example.com")
+        created = self.client.post(
+            "/admin/merchants",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={
+                "merchant_slug": "qr-test-market",
+                "merchant_name": "QR Test Market",
+                "verified_destination": "https://pay.qr-test-market.example",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        verify.return_value = ChekiResult(
+            verified=False,
+            decoded_only=True,
+            parsed=False,
+            amount=None,
+            details={},
+            reasons=[],
+        )
+
+        matching = self.client.post(
+            "/transactions/verify",
+            headers={"Authorization": f"Bearer {user_token}"},
+            json={
+                "bank": "cbe",
+                "reference": "QR-MATCH-1",
+                "qr_data": "https://pay.qr-test-market.example/checkout",
+                "merchant_slug": "qr-test-market",
+            },
+        )
+        self.assertEqual(matching.status_code, 201, matching.text)
+        self.assertEqual(
+            matching.json()["verification_details"]["qr_destination_status"],
+            "verified",
+        )
+
+        mismatching = self.client.post(
+            "/transactions/verify",
+            headers={"Authorization": f"Bearer {user_token}"},
+            json={
+                "bank": "cbe",
+                "reference": "QR-MISMATCH-1",
+                "qr_data": "https://fake-pay.example/checkout",
+                "merchant_slug": "qr-test-market",
+            },
+        )
+        self.assertEqual(mismatching.status_code, 201, mismatching.text)
+        self.assertEqual(
+            mismatching.json()["verification_details"]["qr_destination_status"],
+            "suspicious",
+        )
+        self.assertIn(
+            "R21",
+            {
+                rule["rule_id"]
+                for rule in mismatching.json()["verification_details"][
+                    "triggered_rules"
+                ]
+            },
+        )
 
     def test_evidence_is_encrypted_owned_and_downloadable(self) -> None:
         token = self.register("evidence-user@example.com")
@@ -1263,6 +1352,7 @@ class ApiTests(unittest.TestCase):
                 "indicator_type",
                 "value",
                 "provider",
+                "source_verified",
                 "category",
                 "risk_level",
                 "status",
@@ -1317,6 +1407,216 @@ class ApiTests(unittest.TestCase):
             headers=partner_headers,
         )
         self.assertEqual(rejected.status_code, 401)
+
+    def test_imported_fraud_indicators_score_and_notify_without_duplicate_points(self) -> None:
+        with patch(
+            "app.main.settings",
+            SimpleNamespace(admin_emails=frozenset({"intel-alert-admin@example.com"})),
+        ):
+            admin_token = self.register("intel-alert-admin@example.com")
+        user_token = self.register("intel-alert-user@example.com")
+        admin_headers = {"Authorization": f"Bearer {admin_token}"}
+        user_headers = {"Authorization": f"Bearer {user_token}"}
+
+        partner = self.client.post(
+            "/admin/intelligence-partners",
+            headers=admin_headers,
+            json={"name": "Indicator Test Partner"},
+        )
+        self.assertEqual(partner.status_code, 201, partner.text)
+        partner_headers = {
+            "X-FraudGuard-Partner-Key": partner.json()["api_key"]
+        }
+        imported = self.client.post(
+            "/federation/fraud-intelligence",
+            headers=partner_headers,
+            json={
+                "indicators": [
+                    {
+                        "source_indicator_id": "phone-1",
+                        "indicator_type": "phone",
+                        "value": "+251 911 000 000",
+                        "provider": None,
+                        "source_verified": True,
+                        "category": "impersonation",
+                        "risk_level": "high",
+                        "status": "active",
+                        "expires_at": None,
+                        "updated_at": "2026-12-15T10:00:00Z",
+                    },
+                    {
+                        "source_indicator_id": "phone-duplicate",
+                        "indicator_type": "phone",
+                        "value": "0911000000",
+                        "provider": None,
+                        "source_verified": True,
+                        "category": "impersonation",
+                        "risk_level": "high",
+                        "status": "active",
+                        "expires_at": None,
+                        "updated_at": "2026-12-15T10:01:00Z",
+                    },
+                ]
+            },
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+        self.assertEqual(imported.json()["created"], 2)
+
+        scored = self.client.post(
+            "/transactions/score",
+            headers=user_headers,
+            json={
+                "amount": 100,
+                "hour": 14,
+                "account_age_days": 365,
+                "transactions_24h": 1,
+                "phone_number": "0911-000-000",
+            },
+        )
+        self.assertEqual(scored.status_code, 201, scored.text)
+        transaction = scored.json()
+        intelligence_rules = {
+            item["rule_id"]: item["points"]
+            for item in transaction["verification_details"]["triggered_rules"]
+            if item["rule_id"].startswith("FI-")
+        }
+        self.assertEqual(intelligence_rules, {"FI-R18": 40})
+        self.assertEqual(
+            transaction["verification_details"]["fraud_intelligence"],
+            {
+                "matched_indicator_count": 1,
+                "confirmed_indicator_count": 1,
+                "matched_risk_points": 40,
+                "alert_level": "high",
+            },
+        )
+
+        notifications = self.client.get(
+            "/notifications",
+            headers=user_headers,
+        )
+        self.assertEqual(notifications.status_code, 200, notifications.text)
+        intelligence_notifications = [
+            item
+            for item in notifications.json()
+            if item["kind"] == "fraud_intelligence_match"
+        ]
+        self.assertEqual(len(intelligence_notifications), 1)
+        self.assertEqual(
+            intelligence_notifications[0]["transaction_id"], transaction["id"]
+        )
+
+        admin_alerts = self.client.get("/admin/alerts", headers=admin_headers)
+        self.assertEqual(admin_alerts.status_code, 200, admin_alerts.text)
+        self.assertIn(
+            transaction["id"],
+            {item["id"] for item in admin_alerts.json()},
+        )
+
+    def test_receipt_and_sms_checks_apply_fraud_intelligence_rules(self) -> None:
+        from app.cheki import ChekiResult
+
+        with patch(
+            "app.main.settings",
+            SimpleNamespace(admin_emails=frozenset({"intel-route-admin@example.com"})),
+        ):
+            admin_token = self.register("intel-route-admin@example.com")
+        user_token = self.register("intel-route-user@example.com")
+        admin_headers = {"Authorization": f"Bearer {admin_token}"}
+        user_headers = {"Authorization": f"Bearer {user_token}"}
+
+        indicators = [
+            {
+                "indicator_type": "phone",
+                "value": "+251911000000",
+                "category": "impersonation",
+            },
+            {
+                "indicator_type": "url",
+                "value": "http://www.bad.example/path/",
+                "category": "phishing",
+            },
+            {
+                "indicator_type": "reference",
+                "value": "TX-12345678",
+                "category": "fake_receipt",
+            },
+        ]
+        for indicator in indicators:
+            response = self.client.post(
+                "/admin/fraud-intelligence",
+                headers=admin_headers,
+                json={
+                    **indicator,
+                    "risk_level": "high",
+                    "status": "active",
+                    "source_verified": True,
+                },
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+
+        with patch(
+            "app.main.verify_with_cheki",
+            return_value=ChekiResult(
+                True,
+                False,
+                False,
+                100,
+                {"provider_reference": "TX-12345678"},
+                ["Provider confirmed."],
+                response_status=200,
+            ),
+        ):
+            receipt = self.client.post(
+                "/transactions/verify",
+                headers=user_headers,
+                json={
+                    "bank": "cbe",
+                    "reference": "TX-12345678",
+                    "amount": 100,
+                },
+            )
+        self.assertEqual(receipt.status_code, 201, receipt.text)
+        receipt_rules = {
+            item["rule_id"]: item["points"]
+            for item in receipt.json()["verification_details"]["triggered_rules"]
+            if item["rule_id"].startswith("FI-")
+        }
+        self.assertEqual(receipt_rules["FI-R21"], 50)
+
+        sms = self.client.post(
+            "/transactions/sms",
+            headers=user_headers,
+            json={
+                "sender": "Unknown Sender",
+                "body": "Payment message: https://bad.example/pay and +251911000000",
+            },
+        )
+        self.assertEqual(sms.status_code, 201, sms.text)
+        sms_rules = {
+            item["rule_id"]: item["points"]
+            for item in sms.json()["verification_details"]["triggered_rules"]
+            if item["rule_id"].startswith("FI-")
+        }
+        self.assertEqual(
+            sms_rules,
+            {"FI-R18": 40, "FI-R20": 40, "FI-R25": 10},
+        )
+        self.assertEqual(
+            sms.json()["verification_details"]["fraud_intelligence"]["alert_level"],
+            "critical",
+        )
+        notifications = self.client.get("/notifications", headers=user_headers)
+        self.assertEqual(
+            len(
+                [
+                    item
+                    for item in notifications.json()
+                    if item["kind"] == "fraud_intelligence_match"
+                ]
+            ),
+            2,
+        )
 
     @patch("app.main.verify_with_cheki")
     def test_verification_result_exposes_source_time_and_evidence_confidence(self, verify) -> None:

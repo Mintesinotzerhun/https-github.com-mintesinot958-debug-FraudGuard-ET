@@ -103,6 +103,13 @@ class TransferSubmission(BaseModel):
     transactions_24h: int = Field(ge=0, le=100_000)
     new_recipient: bool = False
     sim_changed: bool = False
+    provider: str | None = Field(default=None, max_length=100)
+    phone_number: str | None = Field(default=None, max_length=32)
+    account_number: str | None = Field(default=None, max_length=64)
+    reference: str | None = Field(default=None, max_length=2048)
+    transaction_url: str | None = Field(default=None, max_length=2048)
+    sender_identity: str | None = Field(default=None, max_length=200)
+    recipient_identity: str | None = Field(default=None, max_length=200)
 
 
 class SmsSubmission(BaseModel):
@@ -533,9 +540,12 @@ class MerchantVerificationProfileResponse(BaseModel):
 
 
 class FraudIntelligenceIndicatorCreate(BaseModel):
-    indicator_type: Literal["url", "phone", "account", "reference", "message", "merchant"]
+    indicator_type: Literal[
+        "url", "phone", "account", "reference", "message", "merchant", "identity"
+    ]
     value: str = Field(min_length=1, max_length=500)
     provider: str | None = Field(default=None, max_length=100)
+    source_verified: bool = False
     category: Literal["phishing", "fake_receipt", "impersonation", "other"] = "other"
     risk_level: Literal["low", "medium", "high"] = "high"
     expires_at: datetime | None = None
@@ -551,6 +561,7 @@ class FraudIntelligenceIndicatorCreate(BaseModel):
 class FraudIntelligenceIndicatorUpdate(BaseModel):
     status: Literal["active", "expired", "retired"]
     expires_at: datetime | None = None
+    source_verified: bool | None = None
 
 
 class UserSessionResponse(BaseModel):
@@ -586,6 +597,7 @@ class FraudIntelligenceIndicatorResponse(BaseModel):
     indicator_type: str
     value: str
     provider: str | None
+    source_verified: bool
     category: str
     risk_level: str
     status: str
@@ -626,9 +638,12 @@ class FraudIntelligencePartnerResponse(BaseModel):
 
 class FederatedFraudIndicator(BaseModel):
     source_indicator_id: str = Field(min_length=1, max_length=150)
-    indicator_type: Literal["url", "phone", "account", "reference", "message", "merchant"]
+    indicator_type: Literal[
+        "url", "phone", "account", "reference", "message", "merchant", "identity"
+    ]
     value: str = Field(min_length=1, max_length=500)
     provider: str | None = Field(default=None, max_length=100)
+    source_verified: bool = False
     category: Literal["phishing", "fake_receipt", "impersonation", "other"]
     risk_level: Literal["low", "medium", "high"]
     status: Literal["active", "expired", "retired"]
@@ -660,6 +675,7 @@ class SharedFraudIntelligenceIndicatorResponse(BaseModel):
     indicator_type: str
     value: str
     provider: str | None
+    source_verified: bool
     category: str
     risk_level: str
     status: str

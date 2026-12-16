@@ -341,6 +341,9 @@ class FraudIntelligenceIndicator(Base):
     indicator_type: Mapped[str] = mapped_column(String(40), index=True)
     value: Mapped[str] = mapped_column(String(500), index=True)
     provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    source_verified: Mapped[bool] = mapped_column(
+        default=False, server_default="false"
+    )
     category: Mapped[str] = mapped_column(String(40), index=True)
     risk_level: Mapped[str] = mapped_column(String(12), default="high")
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
@@ -398,6 +401,9 @@ class SharedFraudIntelligenceIndicator(Base):
     indicator_type: Mapped[str] = mapped_column(String(40), index=True)
     value: Mapped[str] = mapped_column(String(500), index=True)
     provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    source_verified: Mapped[bool] = mapped_column(
+        default=False, server_default="false"
+    )
     category: Mapped[str] = mapped_column(String(40), index=True)
     risk_level: Mapped[str] = mapped_column(String(12))
     status: Mapped[str] = mapped_column(String(20), index=True)

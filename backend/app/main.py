@@ -50,7 +50,11 @@ from .fraud import (
 )
 from .receipt_analysis import analyze_receipt_image
 from .rule_engine import (
+    IntelligenceAssessment,
+    IntelligenceIndicator,
     classify as classify_rules,
+    extract_fraud_indicators_from_text,
+    fraud_intelligence_rules,
     payment_rules,
     qr_destination_rules,
     recipient_rules,
@@ -407,6 +411,7 @@ def _refresh_pending_transaction(
 ) -> bool:
     if transaction.verification_status != "pending" or not transaction.reference:
         return False
+
     details = transaction.verification_details or {}
     provider_id = details.get("provider_id")
     if not isinstance(provider_id, int) or isinstance(provider_id, bool):
@@ -480,14 +485,13 @@ def _refresh_pending_transaction(
         updated_details["status_updated_at"] = now.isoformat()
         transaction.verification_details = updated_details
         transaction.reasons = list(transaction.reasons or []) + [result.message]
-        db.add(
-            UserNotification(
-                user_id=transaction.user_id,
-                transaction_id=transaction.id,
-                kind=notification_kind,
-                title="Verification result updated",
-                message=result.message,
-            )
+        _record_user_notification(
+            db,
+            user_id=transaction.user_id,
+            transaction_id=transaction.id,
+            kind=notification_kind,
+            title="Verification result updated",
+            message=result.message,
         )
         _audit(
             db,
@@ -499,6 +503,44 @@ def _refresh_pending_transaction(
 
     db.commit()
     return notification_kind is not None
+
+
+def _record_user_notification(
+    db: Session,
+    *,
+    user_id: int,
+    transaction_id: int,
+    kind: str,
+    title: str,
+    message: str,
+) -> None:
+    notification = db.scalar(
+        select(UserNotification).where(
+            UserNotification.transaction_id == transaction_id
+        )
+    )
+    if notification is None:
+        db.add(
+            UserNotification(
+                user_id=user_id,
+                transaction_id=transaction_id,
+                kind=kind,
+                title=title,
+                message=message[:500],
+            )
+        )
+        return
+
+    messages = notification.message.splitlines()
+    if message not in messages:
+        notification.message = "\n".join([*messages, message])[:500]
+        notification.read_at = None
+    if (
+        kind == "fraud_intelligence_match"
+        or notification.kind != "fraud_intelligence_match"
+    ):
+        notification.kind = kind
+        notification.title = title
 
 
 def _run_pending_verification_checks_once() -> None:
@@ -896,6 +938,30 @@ with engine.begin() as connection:
         connection.execute(
             text("ALTER TABLE api_verification_history ADD COLUMN bank_slug VARCHAR(40)")
         )
+    intelligence_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("fraud_intelligence_indicators")
+    }
+    if "source_verified" not in intelligence_columns:
+        connection.execute(
+            text(
+                "ALTER TABLE fraud_intelligence_indicators "
+                "ADD COLUMN source_verified BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+    shared_intelligence_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns(
+            "shared_fraud_intelligence_indicators"
+        )
+    }
+    if "source_verified" not in shared_intelligence_columns:
+        connection.execute(
+            text(
+                "ALTER TABLE shared_fraud_intelligence_indicators "
+                "ADD COLUMN source_verified BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
     connection.execute(
         text(
             "CREATE INDEX IF NOT EXISTS "
@@ -903,6 +969,97 @@ with engine.begin() as connection:
             "ON api_verification_history (bank_slug)"
         )
     )
+
+
+def _fraud_intelligence_assessment(
+    db: Session,
+    *,
+    providers: list[str] | None = None,
+    phones: list[str] | None = None,
+    accounts: list[str] | None = None,
+    urls: list[str] | None = None,
+    references: list[str] | None = None,
+    identities: list[str] | None = None,
+) -> IntelligenceAssessment:
+    indicator_types: list[str] = []
+    for kind, values in (
+        ("phone", phones),
+        ("account", accounts),
+        ("url", urls),
+        ("reference", references),
+        ("identity", identities),
+        ("merchant", identities),
+    ):
+        if values:
+            indicator_types.append(kind)
+    if not indicator_types:
+        return IntelligenceAssessment([], 0, 0)
+
+    local_indicators = list(
+        db.scalars(
+            select(FraudIntelligenceIndicator).where(
+                FraudIntelligenceIndicator.status == "active",
+                FraudIntelligenceIndicator.indicator_type.in_(indicator_types),
+            )
+        )
+    )
+    shared_indicators = list(
+        db.scalars(
+            select(SharedFraudIntelligenceIndicator)
+            .join(
+                FraudIntelligencePartner,
+                FraudIntelligencePartner.id
+                == SharedFraudIntelligenceIndicator.partner_id,
+            )
+            .where(
+                FraudIntelligencePartner.active.is_(True),
+                SharedFraudIntelligenceIndicator.status == "active",
+                SharedFraudIntelligenceIndicator.indicator_type.in_(indicator_types),
+            )
+        )
+    )
+    indicators = [
+        IntelligenceIndicator(
+            indicator_type=item.indicator_type,
+            value=item.value,
+            provider=item.provider,
+            risk_level=item.risk_level,
+            status=item.status,
+            source_verified=item.source_verified,
+            expires_at=item.expires_at,
+        )
+        for item in [*local_indicators, *shared_indicators]
+    ]
+    return fraud_intelligence_rules(
+        indicators=indicators,
+        providers=providers or [],
+        phones=phones or [],
+        accounts=accounts or [],
+        urls=urls or [],
+        references=references or [],
+        identities=identities or [],
+    )
+
+
+def _fraud_intelligence_details(
+    assessment: IntelligenceAssessment,
+) -> dict[str, object]:
+    if assessment.matched_indicator_count == 0:
+        return {}
+    matched_points = sum(finding.points for finding in assessment.findings)
+    alert_level = (
+        "critical"
+        if matched_points >= 80
+        else "high"
+        if assessment.confirmed_indicator_count > 0 or matched_points >= 50
+        else None
+    )
+    return {
+        "matched_indicator_count": assessment.matched_indicator_count,
+        "confirmed_indicator_count": assessment.confirmed_indicator_count,
+        "matched_risk_points": matched_points,
+        "alert_level": alert_level,
+    }
 
 
 _SUPPORTED_BANKS = (
@@ -1580,6 +1737,7 @@ def admin_update_community_report(
                     indicator_type=indicator_type,
                     value=report.indicator,
                     provider=report.provider,
+                    source_verified=False,
                     category=report.category,
                     risk_level="high",
                     status="active",
@@ -1645,6 +1803,7 @@ def admin_create_fraud_intelligence(
         indicator_type=body.indicator_type,
         value=body.value,
         provider=body.provider,
+        source_verified=body.source_verified,
         category=body.category,
         risk_level=body.risk_level,
         status="active",
@@ -1665,13 +1824,26 @@ def admin_update_fraud_intelligence(
     indicator_id: int,
     body: FraudIntelligenceIndicatorUpdate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     item = db.get(FraudIntelligenceIndicator, indicator_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Fraud intelligence indicator not found.")
     item.status = body.status
     item.expires_at = body.expires_at
+    if body.source_verified is not None:
+        item.source_verified = body.source_verified
+    _audit(
+        db,
+        "fraud_intelligence.indicator_updated",
+        actor=admin,
+        resource_type="fraud_intelligence_indicator",
+        resource_id=item.id,
+        metadata={
+            "status": item.status,
+            "source_verified": item.source_verified,
+        },
+    )
     db.commit()
     db.refresh(item)
     return item
@@ -1835,6 +2007,7 @@ def export_fraud_intelligence(
                 indicator_type=item.indicator_type,
                 value=item.value,
                 provider=item.provider,
+                source_verified=item.source_verified,
                 category=item.category,
                 risk_level=item.risk_level,
                 status=status,
@@ -1890,6 +2063,7 @@ def import_fraud_intelligence(
                     indicator_type=shared.indicator_type,
                     value=shared.value,
                     provider=shared.provider,
+                    source_verified=shared.source_verified,
                     category=shared.category,
                     risk_level=shared.risk_level,
                     status=status,
@@ -1901,6 +2075,7 @@ def import_fraud_intelligence(
             item.indicator_type = shared.indicator_type
             item.value = shared.value
             item.provider = shared.provider
+            item.source_verified = shared.source_verified
             item.category = shared.category
             item.risk_level = shared.risk_level
             item.status = status
@@ -2207,6 +2382,18 @@ def list_verified_merchants(db: Session = Depends(get_db)):
         select(MerchantVerificationProfile)
         .where(MerchantVerificationProfile.active == True)
         .order_by(MerchantVerificationProfile.merchant_name)
+    ))
+
+
+@app.get("/admin/merchants", response_model=list[MerchantVerificationProfileResponse])
+def admin_list_merchant_profiles(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    return list(db.scalars(
+        select(MerchantVerificationProfile).order_by(
+            MerchantVerificationProfile.merchant_name
+        )
     ))
 
 
@@ -3322,6 +3509,75 @@ def verify_receipt(body: ReceiptSubmission, db: Session = Depends(get_db), user:
     elif recipient_status == "unable_to_verify":
         reasons.append("Provider did not return recipient details; the intended recipient could not be verified.")
 
+    provider_details = result.details or {}
+    receipt_text = " ".join(
+        value for value in (body.reference, body.qr_data) if value
+    )
+    extracted_indicators = extract_fraud_indicators_from_text(receipt_text)
+    identities = [
+        value
+        for value in (
+            body.expected_recipient,
+            actual_recipient,
+            provider_details.get("sender_name"),
+            provider_details.get("senderName"),
+            provider_details.get("receiverName"),
+            provider_details.get("recipient_name"),
+        )
+        if isinstance(value, str) and value.strip()
+    ]
+    intelligence = _fraud_intelligence_assessment(
+        db,
+        providers=[
+            value
+            for value in (
+                body.bank,
+                provider_display_name,
+                bank_config.bank_name if bank_config else None,
+                dynamic_provider.slug if dynamic_provider else None,
+                dynamic_provider.name if dynamic_provider else None,
+            )
+            if value
+        ],
+        phones=[
+            value
+            for value in (
+                body.phone_number,
+                provider_details.get("sender_phone"),
+                provider_details.get("senderPhone"),
+                provider_details.get("receiver_phone"),
+                provider_details.get("receiverPhone"),
+                *extracted_indicators["phone"],
+            )
+            if isinstance(value, str) and value.strip()
+        ],
+        accounts=[
+            value
+            for value in (
+                body.account_number,
+                provider_details.get("account_number"),
+                provider_details.get("accountNumber"),
+                *extracted_indicators["account"],
+            )
+            if isinstance(value, str) and value.strip()
+        ],
+        urls=[
+            value
+            for value in (
+                body.qr_data,
+                body.reference,
+                *extracted_indicators["url"],
+            )
+            if value
+        ],
+        references=[
+            value
+            for value in (body.reference, *extracted_indicators["reference"])
+            if value
+        ],
+        identities=identities,
+    )
+
     assessment = fraud_scorer.assess(
         amount=amount, hour=datetime.now(timezone.utc).hour,
         account_age_days=365, transactions_24h=0, new_recipient=False, sim_changed=False,
@@ -3401,6 +3657,7 @@ def verify_receipt(body: ReceiptSubmission, db: Session = Depends(get_db), user:
     )
     findings += qr_findings
     findings += recipient_findings
+    findings += intelligence.findings
     verification_details["qr_destination_status"] = (
         "suspicious" if qr_findings
         else "verified" if body.qr_data and effective_expected_destination
@@ -3421,6 +3678,9 @@ def verify_receipt(body: ReceiptSubmission, db: Session = Depends(get_db), user:
     score, level, action = unified.score, unified.level, unified.action
     verification_details["triggered_rules"] = unified.triggered_rules
     verification_details["recommended_action"] = action
+    intelligence_details = _fraud_intelligence_details(intelligence)
+    if intelligence_details:
+        verification_details["fraud_intelligence"] = intelligence_details
     if provider_history is None:
         legacy_status = "verified" if verified else "not_verified" if entered_amount_mismatch else "unable_to_verify"
         verification_details["verification_status"] = legacy_status
@@ -3519,6 +3779,18 @@ def verify_receipt(body: ReceiptSubmission, db: Session = Depends(get_db), user:
     )
     db.add(item)
     db.flush()
+    if intelligence.matched_indicator_count:
+        _record_user_notification(
+            db,
+            user_id=user.id,
+            transaction_id=item.id,
+            kind="fraud_intelligence_match",
+            title="Potential fraud warning",
+            message=(
+                f"{intelligence.matched_indicator_count} fraud-intelligence "
+                "indicator(s) matched this transaction."
+            ),
+        )
     if evidence_record is not None:
         _record_evidence_event(
             db,
@@ -3547,6 +3819,46 @@ def score_transfer(body: TransferSubmission, db: Session = Depends(get_db), user
         existing_duplicate=False, velocity=len(recent),
         failed_attempts=sum(t.verification_status == "unverified" for t in recent))
     findings = [f for f in findings if f.rule_id != "R01"]
+    transfer_text = " ".join(
+        value
+        for value in (body.reference, body.transaction_url)
+        if value
+    )
+    extracted_indicators = extract_fraud_indicators_from_text(transfer_text)
+    intelligence = _fraud_intelligence_assessment(
+        db,
+        providers=[body.provider] if body.provider else [],
+        phones=[
+            value
+            for value in (body.phone_number, *extracted_indicators["phone"])
+            if value
+        ],
+        accounts=[
+            value
+            for value in (body.account_number, *extracted_indicators["account"])
+            if value
+        ],
+        urls=[
+            value
+            for value in (
+                body.transaction_url,
+                body.reference,
+                *extracted_indicators["url"],
+            )
+            if value
+        ],
+        references=[
+            value
+            for value in (body.reference, *extracted_indicators["reference"])
+            if value
+        ],
+        identities=[
+            value
+            for value in (body.sender_identity, body.recipient_identity)
+            if value
+        ],
+    )
+    findings += intelligence.findings
     unified = assess_comprehensive(
         base_assessment=assessment,
         additional_findings=findings,
@@ -3578,22 +3890,42 @@ def score_transfer(body: TransferSubmission, db: Session = Depends(get_db), user
             f"Reviewed feedback adjusted the risk score from {original_score} to {score} "
             f"(feedback model estimate: {learned_score}/100)."
         )
+    item_details = {
+        "triggered_rules": [f.as_dict() for f in findings],
+        "recommended_action": action,
+        **(
+            {"feedback_learning": {"estimate": learned_score, "adjusted": score != original_score}}
+            if learned_score is not None
+            else {}
+        ),
+    }
+    intelligence_details = _fraud_intelligence_details(intelligence)
+    if intelligence_details:
+        item_details["fraud_intelligence"] = intelligence_details
     item = Transaction(
-        user_id=user.id, kind="transfer", provider=None, reference=None, amount=body.amount,
+        user_id=user.id, kind="transfer", provider=body.provider, reference=body.reference, amount=body.amount,
         verification_status="not_applicable", risk_score=score, model_score=assessment.model_score,
-        risk_level=level, action=action, reasons=reasons,
-        verification_details={
-            "triggered_rules": [f.as_dict() for f in findings],
-            "recommended_action": action,
-            **(
-                {"feedback_learning": {"estimate": learned_score, "adjusted": score != original_score}}
-                if learned_score is not None
-                else {}
-            ),
-        },
+        risk_level=level, action=action,
+        reasons=reasons,
+        verification_details=item_details,
         review_status="Open",
     )
-    db.add(item); db.commit(); db.refresh(item)
+    db.add(item)
+    db.flush()
+    if intelligence.matched_indicator_count:
+        _record_user_notification(
+            db,
+            user_id=user.id,
+            transaction_id=item.id,
+            kind="fraud_intelligence_match",
+            title="Potential fraud warning",
+            message=(
+                f"{intelligence.matched_indicator_count} fraud-intelligence "
+                "indicator(s) matched this transaction."
+            ),
+        )
+    db.commit()
+    db.refresh(item)
     return item
 
 
@@ -3603,7 +3935,21 @@ def analyze_submitted_sms(body: SmsSubmission, db: Session = Depends(get_db), us
     previous = db.scalar(select(Transaction).where(Transaction.user_id == user.id, Transaction.kind == "sms", Transaction.reference == event_hash))
     if previous:
         return previous
-    assessment = assess_comprehensive(message=body.body, sender=body.sender)
+    text_indicators = extract_fraud_indicators_from_text(body.body)
+    intelligence = _fraud_intelligence_assessment(
+        db,
+        providers=[body.sender] if body.sender else [],
+        phones=text_indicators["phone"],
+        accounts=text_indicators["account"],
+        urls=text_indicators["url"],
+        references=text_indicators["reference"],
+        identities=[body.sender] if body.sender else [],
+    )
+    assessment = assess_comprehensive(
+        message=body.body,
+        sender=body.sender,
+        additional_findings=intelligence.findings,
+    )
     score, level, action = assessment.score, assessment.level, assessment.action
     original_score = score
     score, learned_score = _apply_feedback_learning(
@@ -3621,19 +3967,41 @@ def analyze_submitted_sms(body: SmsSubmission, db: Session = Depends(get_db), us
             f"Reviewed feedback adjusted the risk score from {original_score} to {score} "
             f"(feedback model estimate: {learned_score}/100)."
         )
+    item_details = {
+        "sender": body.sender,
+        "triggered_rules": assessment.triggered_rules,
+        "recommended_action": action,
+        **(
+            {"feedback_learning": {"estimate": learned_score, "adjusted": score != original_score}}
+            if learned_score is not None
+            else {}
+        ),
+        "received_at": body.received_at.isoformat() if body.received_at else None,
+    }
+    intelligence_details = _fraud_intelligence_details(intelligence)
+    if intelligence_details:
+        item_details["fraud_intelligence"] = intelligence_details
     item = Transaction(user_id=user.id, kind="sms", provider=None, reference=event_hash,
         amount=0, verification_status="not_applicable", risk_score=score, model_score=assessment.model_score,
         risk_level=level, action=action, reasons=reasons,
-        verification_details={"sender": body.sender, "triggered_rules": assessment.triggered_rules,
-            "recommended_action": action,
-            **(
-                {"feedback_learning": {"estimate": learned_score, "adjusted": score != original_score}}
-                if learned_score is not None
-                else {}
-            ),
-            "received_at": body.received_at.isoformat() if body.received_at else None},
+        verification_details=item_details,
         review_status="Open")
-    db.add(item); db.commit(); db.refresh(item)
+    db.add(item)
+    db.flush()
+    if intelligence.matched_indicator_count:
+        _record_user_notification(
+            db,
+            user_id=user.id,
+            transaction_id=item.id,
+            kind="fraud_intelligence_match",
+            title="Potential fraud warning",
+            message=(
+                f"{intelligence.matched_indicator_count} fraud-intelligence "
+                "indicator(s) matched this message."
+            ),
+        )
+    db.commit()
+    db.refresh(item)
     return item
 
 

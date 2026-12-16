@@ -132,6 +132,16 @@ class L {
       'notification_not_verified': 'Your payment receipt was not verified.',
       'notification_unable_to_verify':
           'The provider could not verify your receipt.',
+      'fraud_intelligence_alert_title': 'Potential fraud warning',
+      'fraud_intelligence_alert_message':
+          'A fraud-intelligence indicator matched this check. Review the risk details before proceeding.',
+      'fraud_intelligence_inputs': 'Optional fraud-indicator matching details',
+      'fraud_intelligence_inputs_note':
+          'Providing these details lets FraudGuard check known indicators.',
+      'account_number_matching': 'Bank account number',
+      'transaction_url_matching': 'Transaction URL / QR destination',
+      'fraud_intelligence_admin_alert':
+          'Fraud intelligence: {level} indicator match',
       'notification_mark_read': 'Mark as read',
       'privacy_title': 'Privacy & data',
       'privacy_subtitle': 'Manage your consent and personal information.',
@@ -217,6 +227,26 @@ class L {
       'retention_transactions': 'Transactions and provider checks',
       'retention_audit_logs': 'Security audit logs',
       'retention_cleanup_interval': 'Cleanup interval',
+      'merchant_profiles_title': 'Verified merchant profiles',
+      'merchant_profiles_subtitle':
+          'Manage official QR payment destinations used for comparison',
+      'merchant_profiles_empty': 'No merchant profiles are configured.',
+      'merchant_profile_add': 'Add merchant',
+      'merchant_profile_name': 'Merchant name',
+      'merchant_profile_slug':
+          'Merchant ID (lowercase, letters/numbers/hyphens)',
+      'merchant_profile_slug_help': 'Use a unique, stable ID.',
+      'merchant_profile_provider': 'Bank or payment provider (optional)',
+      'merchant_profile_destination': 'Official payment destination',
+      'merchant_profile_destination_help':
+          'Enter the merchant destination after independently verifying it.',
+      'merchant_profile_required':
+          'Merchant name, ID, and official destination are required.',
+      'audit_logs_title': 'Security audit logs',
+      'audit_logs_subtitle': 'Recent sign-ins and administrative actions',
+      'audit_logs_empty': 'No audit events have been recorded.',
+      'audit_logs_unknown_actor': 'Unknown actor',
+      'audit_logs_ip': 'IP',
       'paste_msg': 'Paste or scan the message here',
       'safe': 'Looks safe',
       'scam': 'Likely scam',
@@ -489,6 +519,20 @@ class L {
       'bank_provider': 'Bank / Provider',
       'receipt_id_link': 'Receipt ID / Link',
       'scanned_qr_data': 'Scanned QR Data',
+      'qr_merchant_label': 'Compare QR with merchant',
+      'qr_merchant_helper':
+          'Select the intended merchant to compare against its registered payment destination.',
+      'qr_no_verified_merchants':
+          'No verified merchants are configured. General QR safety checks still apply.',
+      'qr_merchants_load_failed': 'Could not load verified merchants.',
+      'qr_merchant_profile': 'Selected merchant',
+      'qr_destination_check': 'QR destination check',
+      'qr_destination_matches_merchant':
+          'Matches the merchant destination on file; this does not confirm payment.',
+      'qr_destination_suspicious':
+          'Potentially unsafe or does not match the merchant destination on file.',
+      'qr_destination_not_compared':
+          'QR decoded, but it was not compared with a registered merchant destination.',
       'payer_phone': 'Payer Phone',
       'partial_account_number': 'Partial Account No.',
       'view_official_receipt': 'View Official Receipt',
@@ -667,6 +711,15 @@ class L {
       'notification_verified': 'የክፍያ ደረሰኝዎ ተረጋግጧል።',
       'notification_not_verified': 'የክፍያ ደረሰኝዎ አልተረጋገጠም።',
       'notification_unable_to_verify': 'አቅራቢው ደረሰኝዎን ማረጋገጥ አልቻለም።',
+      'fraud_intelligence_alert_title': 'ሊሆን የሚችል የማጭበርበር ማስጠንቀቂያ',
+      'fraud_intelligence_alert_message':
+          'የማጭበርበር መረጃ ምልክት ከዚህ ምርመራ ጋር ተዛምዷል። ከመቀጠልዎ በፊት የአደጋ ዝርዝሩን ይመልከቱ።',
+      'fraud_intelligence_inputs': 'አማራጭ የማጭበርበር ምልክት ማዛመጃ ዝርዝሮች',
+      'fraud_intelligence_inputs_note':
+          'እነዚህን ዝርዝሮች ማቅረብ FraudGuard የታወቁ ምልክቶችን እንዲፈትሽ ያስችለዋል።',
+      'account_number_matching': 'የባንክ ሂሳብ ቁጥር',
+      'transaction_url_matching': 'የግብይት URL / QR መዳረሻ',
+      'fraud_intelligence_admin_alert': 'የማጭበርበር መረጃ፦ {level} ምልክት ተዛምዷል',
       'notification_mark_read': 'እንደተነበበ ምልክት አድርግ',
       'privacy_title': 'ግላዊነት እና ውሂብ',
       'privacy_subtitle': 'ፈቃድዎን እና የግል መረጃዎን ያስተዳድሩ።',
@@ -749,6 +802,22 @@ class L {
       'retention_transactions': 'ግብይቶችና የአቅራቢ ማረጋገጫዎች',
       'retention_audit_logs': 'የደህንነት ኦዲት መዝገቦች',
       'retention_cleanup_interval': 'የማጽዳት ልዩነት',
+      'merchant_profiles_title': 'የተረጋገጡ የነጋዴ መገለጫዎች',
+      'merchant_profiles_subtitle': 'ለማወዳደር የሚጠቀሙ ይፋዊ የQR ክፍያ መዳረሻዎችን ያስተዳድሩ',
+      'merchant_profiles_empty': 'ምንም የነጋዴ መገለጫ አልተዋቀረም።',
+      'merchant_profile_add': 'ነጋዴ ጨምር',
+      'merchant_profile_name': 'የነጋዴ ስም',
+      'merchant_profile_slug': 'የነጋዴ መለያ (ትንሽ ፊደል፣ ቁጥር፣ ሰረዝ)',
+      'merchant_profile_slug_help': 'ልዩ እና ቋሚ መለያ ይጠቀሙ።',
+      'merchant_profile_provider': 'ባንክ ወይም የክፍያ አቅራቢ (አማራጭ)',
+      'merchant_profile_destination': 'ይፋዊ የክፍያ መዳረሻ',
+      'merchant_profile_destination_help': 'መዳረሻውን በግል ካረጋገጡ በኋላ ያስገቡ።',
+      'merchant_profile_required': 'የነጋዴ ስም፣ መለያ እና ይፋዊ መዳረሻ ያስፈልጋሉ።',
+      'audit_logs_title': 'የደህንነት ኦዲት መዝገቦች',
+      'audit_logs_subtitle': 'የቅርብ ጊዜ መግቢያዎችና የአስተዳዳሪ እርምጃዎች',
+      'audit_logs_empty': 'ምንም የኦዲት ክስተት አልተመዘገበም።',
+      'audit_logs_unknown_actor': 'ያልታወቀ ተጠቃሚ',
+      'audit_logs_ip': 'አይፒ',
       'paste_msg': 'መልዕክቱን እዚህ ይለጥፉ ወይም ይቃኙ',
       'safe': 'ደህንነቱ የተጠበቀ ይመስላል',
       'scam': 'ማጭበርበር ሊሆን ይችላል',
@@ -1004,6 +1073,19 @@ class L {
       'bank_provider': 'ባንክ / አቅራቢ',
       'receipt_id_link': 'የደረሰኝ መለያ / ሊንክ',
       'scanned_qr_data': 'የተቃኘ QR ውሂብ',
+      'qr_merchant_label': 'QRን ከነጋዴው ጋር አወዳድር',
+      'qr_merchant_helper': 'ከተመዘገበው የክፍያ መዳረሻ ጋር ለማወዳደር የታሰበውን ነጋዴ ይምረጡ።',
+      'qr_no_verified_merchants':
+          'የተረጋገጡ ነጋዴዎች አልተዋቀሩም። አጠቃላይ የQR ደህንነት ምርመራዎች ግን ይቀጥላሉ።',
+      'qr_merchants_load_failed': 'የተረጋገጡ ነጋዴዎችን መጫን አልተቻለም።',
+      'qr_merchant_profile': 'የተመረጠው ነጋዴ',
+      'qr_destination_check': 'የQR መዳረሻ ምርመራ',
+      'qr_destination_matches_merchant':
+          'በመዝገብ ላይ ካለው የነጋዴው መዳረሻ ጋር ይዛመዳል፤ ይህ ክፍያውን አያረጋግጥም።',
+      'qr_destination_suspicious':
+          'አደገኛ ሊሆን ይችላል ወይም ከተመዘገበው የነጋዴ መዳረሻ ጋር አይዛመድም።',
+      'qr_destination_not_compared':
+          'QR ውሂቡ ተነቧል፣ ግን ከተመዘገበ የነጋዴ መዳረሻ ጋር አልተወዳደረም።',
       'payer_phone': 'የከፋዩ ስልክ',
       'partial_account_number': 'የአካውንት ቁጥር ከፊል',
       'view_official_receipt': 'ይፋዊ ደረሰኙን ይመልከቱ',

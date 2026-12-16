@@ -14,6 +14,13 @@ class _ScoreScreenState extends State<ScoreScreen> {
   final hour = TextEditingController(text: DateTime.now().hour.toString());
   final age = TextEditingController(text: '120');
   final n24 = TextEditingController(text: '1');
+  final provider = TextEditingController();
+  final phone = TextEditingController();
+  final account = TextEditingController();
+  final reference = TextEditingController();
+  final transactionUrl = TextEditingController();
+  final senderIdentity = TextEditingController();
+  final recipientIdentity = TextEditingController();
   bool newR = false, sim = false;
   bool busy = false;
   Map<String, dynamic>? res;
@@ -25,6 +32,13 @@ class _ScoreScreenState extends State<ScoreScreen> {
     hour.dispose();
     age.dispose();
     n24.dispose();
+    provider.dispose();
+    phone.dispose();
+    account.dispose();
+    reference.dispose();
+    transactionUrl.dispose();
+    senderIdentity.dispose();
+    recipientIdentity.dispose();
     super.dispose();
   }
 
@@ -33,6 +47,15 @@ class _ScoreScreenState extends State<ScoreScreen> {
         child: Text(
           text,
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+        ),
+      );
+
+  Widget _optionalField(TextEditingController controller, String label) =>
+      Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: TextField(
+          controller: controller,
+          decoration: InputDecoration(labelText: label),
         ),
       );
 
@@ -72,6 +95,13 @@ class _ScoreScreenState extends State<ScoreScreen> {
         transactions24h: transactionCount,
         newRecipient: newR,
         simChanged: sim,
+        provider: provider.text,
+        phoneNumber: phone.text,
+        accountNumber: account.text,
+        reference: reference.text,
+        transactionUrl: transactionUrl.text,
+        senderIdentity: senderIdentity.text,
+        recipientIdentity: recipientIdentity.text,
       );
       if (mounted) setState(() => res = result);
     } on ApiException catch (exception) {
@@ -187,6 +217,22 @@ class _ScoreScreenState extends State<ScoreScreen> {
                     title: Text(L.t('sim_change')),
                     value: sim,
                     onChanged: (v) => setState(() => sim = v),
+                  ),
+                  const Divider(),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(L.t('fraud_indicator_inputs')),
+                    subtitle: Text(L.t('fraud_indicator_inputs_note')),
+                    children: [
+                      _optionalField(provider, L.t('bank_provider')),
+                      _optionalField(phone, L.t('payer_phone')),
+                      _optionalField(account, L.t('account_number_matching')),
+                      _optionalField(reference, L.t('receipt_id_link')),
+                      _optionalField(
+                          transactionUrl, L.t('transaction_url_matching')),
+                      _optionalField(senderIdentity, L.t('sender')),
+                      _optionalField(recipientIdentity, L.t('receiver')),
+                    ],
                   ),
                 ],
               ),
