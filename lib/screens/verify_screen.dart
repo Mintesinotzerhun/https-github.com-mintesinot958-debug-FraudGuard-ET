@@ -31,15 +31,12 @@ class _VerifyScreenState extends State<VerifyScreen> {
   Map<String, dynamic>? res;
   late Future<List<Map<String, dynamic>>> _banksFuture;
   late Future<List<Map<String, dynamic>>> _bankBrandsFuture;
-  late Future<List<Map<String, dynamic>>> _verifiedMerchantsFuture;
-  String? _selectedMerchantSlug;
 
   @override
   void initState() {
     super.initState();
     _banksFuture = _loadProviderChoices();
     _bankBrandsFuture = BackendApi.instance.bankBrands();
-    _verifiedMerchantsFuture = BackendApi.instance.verifiedMerchants();
   }
 
   Future<List<Map<String, dynamic>>> _loadProviderChoices() async {
@@ -118,12 +115,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
     setState(() => _banksFuture = _loadProviderChoices());
   }
 
-  void _reloadVerifiedMerchants() {
-    setState(
-      () => _verifiedMerchantsFuture = BackendApi.instance.verifiedMerchants(),
-    );
-  }
-
   Future<void> _openOfficialReceipt(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
@@ -156,7 +147,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
       phoneNumber.clear();
       expectedRecipient.clear();
       qrData.clear();
-      _selectedMerchantSlug = null;
       res = null;
     });
     var shouldAutoVerify = false;
@@ -188,11 +178,11 @@ class _VerifyScreenState extends State<VerifyScreen> {
       phoneNumber.clear();
       expectedRecipient.clear();
       qrData.clear();
-      _selectedMerchantSlug = null;
       res = null;
       busy = true;
     });
     var shouldAutoVerify = false;
+    var scanStage = 'read image';
     try {
       evidencePreview = await f.readAsBytes();
       if (mounted) setState(() {});
@@ -203,10 +193,12 @@ class _VerifyScreenState extends State<VerifyScreen> {
       final inputImage = InputImage.fromFilePath(f.path);
 
       // Read the QR payload as well as labeled fields printed on the receipt.
+      scanStage = 'scan QR code';
       final barcodeScanner = BarcodeScanner();
       final barcodes = await barcodeScanner.processImage(inputImage);
       await barcodeScanner.close();
 
+      scanStage = 'recognize receipt text';
       final textRecognizer =
           TextRecognizer(script: TextRecognitionScript.latin);
       final recognizedText = await textRecognizer.processImage(inputImage);
@@ -222,9 +214,12 @@ class _VerifyScreenState extends State<VerifyScreen> {
           break;
         }
       }
+      scanStage = 'parse receipt text';
       shouldAutoVerify =
           await _applyReceiptScan(recognizedText.text, qrPayload);
-    } catch (e) {
+    } catch (error, stackTrace) {
+      debugPrint('Receipt image scan failed during $scanStage: $error');
+      debugPrintStack(stackTrace: stackTrace);
       _snack(L.t('receipt_read_fail_manual'));
     } finally {
       if (mounted) setState(() => busy = false);
@@ -244,15 +239,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
     final detectedBank = await _detectReceiptBank(
       '$recognizedText\n${destination ?? ''}',
     );
-    String? merchantSlug;
-    if (destination != null) {
-      try {
-        merchantSlug = await _merchantForDestination(destination);
-      } on ApiException catch (error) {
-        _snack(error.message);
-      }
-    }
-
     if (!mounted) return false;
     setState(() {
       tx.text = parsed.txId ?? '';
@@ -265,7 +251,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
       phoneNumber.text = parsed.payerPhone ?? '';
       qrData.text = destination ?? '';
       if (detectedBank != null) bank = detectedBank;
-      _selectedMerchantSlug = merchantSlug;
       res = null;
     });
 
@@ -306,33 +291,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
     final bestMatches =
         scores.entries.where((entry) => entry.value == highestScore).toList();
     return bestMatches.length == 1 ? bestMatches.single.key : null;
-  }
-
-  Future<String?> _merchantForDestination(String destination) async {
-    String? hostFor(String value) {
-      final candidate = Uri.tryParse(
-        value.contains('://') ? value : 'https://$value',
-      );
-      final host = candidate?.host.toLowerCase().replaceFirst(
-            RegExp(r'^www\.'),
-            '',
-          );
-      return host == null || host.isEmpty ? null : host;
-    }
-
-    final destinationHost = hostFor(destination);
-    if (destinationHost == null) return null;
-    final merchants = await _verifiedMerchantsFuture;
-    final matches = merchants.where((merchant) {
-      final expected = merchant['verified_destination']?.toString();
-      final expectedHost = expected == null ? null : hostFor(expected);
-      return expectedHost != null &&
-          (destinationHost == expectedHost ||
-              destinationHost.endsWith('.$expectedHost'));
-    }).toList();
-    return matches.length == 1
-        ? matches.single['merchant_slug']?.toString()
-        : null;
   }
 
   void _showPickerOptions() {
@@ -393,7 +351,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
             ? null
             : expectedRecipient.text.trim(),
         qrData: qrData.text.trim(),
-        merchantSlug: _selectedMerchantSlug,
         evidenceUrl: evidenceUrl,
       );
       if (mounted) {
@@ -485,24 +442,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
           '${L.t('evidence_confidence_label')}: $level${score is num ? ' ($score/100)' : ''}',
         );
       }
-    }
-    final qrDestinationStatus =
-        verificationDetails['qr_destination_status']?.toString();
-    final merchantProfile = verificationDetails['merchant_profile'];
-    if (merchantProfile is Map<String, dynamic>) {
-      final merchantName = merchantProfile['merchant_name']?.toString();
-      if (merchantName != null && merchantName.isNotEmpty) {
-        reasons.add('${L.t('qr_merchant_profile')}: $merchantName');
-      }
-    }
-    final qrDestinationMessage = switch (qrDestinationStatus) {
-      'verified' => L.t('qr_destination_matches_merchant'),
-      'suspicious' => L.t('qr_destination_suspicious'),
-      'decoded' => L.t('qr_destination_not_compared'),
-      _ => null,
-    };
-    if (qrDestinationMessage != null) {
-      reasons.add('${L.t('qr_destination_check')}: $qrDestinationMessage');
     }
     final recipientVerification = verificationDetails['recipient_verification'];
     if (recipientVerification is Map<String, dynamic>) {
@@ -699,110 +638,11 @@ class _VerifyScreenState extends State<VerifyScreen> {
             TextField(
                 controller: qrData,
                 onChanged: (_) {
-                  if (_selectedMerchantSlug != null || res != null) {
-                    setState(() {
-                      _selectedMerchantSlug = null;
-                      res = null;
-                    });
-                  }
+                  if (res != null) setState(() => res = null);
                 },
                 decoration: InputDecoration(
                     labelText: L.t('scanned_qr_data'),
                     prefixIcon: Icon(Icons.qr_code))),
-            const SizedBox(height: 16),
-            FutureBuilder<List<Map<String, dynamic>>>(
-              future: _verifiedMerchantsFuture,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(L.t('qr_merchants_load_failed')),
-                    trailing: IconButton(
-                      tooltip: L.t('retry'),
-                      onPressed: _reloadVerifiedMerchants,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  );
-                }
-                if (!snapshot.hasData) {
-                  return const LinearProgressIndicator();
-                }
-
-                final merchants = snapshot.data!;
-                if (merchants.isEmpty) {
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      L.t('qr_no_verified_merchants'),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    trailing: IconButton(
-                      tooltip: L.t('refresh'),
-                      onPressed: _reloadVerifiedMerchants,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  );
-                }
-
-                final validMerchants = merchants
-                    .where((merchant) => merchant['merchant_slug'] is String)
-                    .toList();
-                if (validMerchants.isEmpty) {
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      L.t('qr_no_verified_merchants'),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    trailing: IconButton(
-                      tooltip: L.t('refresh'),
-                      onPressed: _reloadVerifiedMerchants,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  );
-                }
-                final selectedSlug = validMerchants.any(
-                  (merchant) =>
-                      merchant['merchant_slug'] == _selectedMerchantSlug,
-                )
-                    ? _selectedMerchantSlug
-                    : null;
-
-                return DropdownButtonFormField<String>(
-                  initialValue: selectedSlug,
-                  decoration: InputDecoration(
-                    labelText: L.t('qr_merchant_label'),
-                    helperText: L.t('qr_merchant_helper'),
-                    prefixIcon: const Icon(Icons.storefront_outlined),
-                    suffixIcon: IconButton(
-                      tooltip: L.t('refresh'),
-                      onPressed: _reloadVerifiedMerchants,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  ),
-                  items: validMerchants.map((merchant) {
-                    final slug = merchant['merchant_slug'] as String;
-                    final name = merchant['merchant_name']?.toString() ?? slug;
-                    final provider = merchant['provider']?.toString();
-                    return DropdownMenuItem<String>(
-                      value: slug,
-                      child: Text(
-                        provider == null || provider.isEmpty
-                            ? name
-                            : '$name • $provider',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: busy
-                      ? null
-                      : (slug) => setState(() {
-                            _selectedMerchantSlug = slug;
-                            res = null;
-                          }),
-                );
-              },
-            ),
             const SizedBox(height: 16),
           ],
           TextField(
@@ -1079,6 +919,7 @@ class _LiveCameraScannerState extends State<LiveCameraScanner> {
   bool _processing = false;
   String? _error;
   DateTime _lastOcrAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastNoMatchLogAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
@@ -1216,12 +1057,13 @@ class _LiveCameraScannerState extends State<LiveCameraScanner> {
       _lastOcrAt = now;
       final recognized = await _textRecognizer.processImage(inputImage);
       final parsed = FraudEngine.parseReceipt(recognized.text);
-      if (qrPayload != null ||
+      final foundReceiptData = qrPayload != null ||
           parsed.txId != null ||
           parsed.amount != null ||
           parsed.recipientName != null ||
           parsed.accountNumber != null ||
-          parsed.qrDestination != null) {
+          parsed.qrDestination != null;
+      if (foundReceiptData) {
         await _controller?.stopImageStream();
         if (mounted) {
           Navigator.of(context).pop({
@@ -1229,6 +1071,13 @@ class _LiveCameraScannerState extends State<LiveCameraScanner> {
             'recognizedText': recognized.text,
           });
         }
+      } else if (now.difference(_lastNoMatchLogAt).inSeconds >= 5) {
+        _lastNoMatchLogAt = now;
+        debugPrint(
+          'Live receipt scan found no supported fields '
+          '(recognizedCharacters=${recognized.text.length}, '
+          'barcodes=${barcodes.length}).',
+        );
       }
     } catch (error) {
       debugPrint('Live camera frame processing failed: $error');

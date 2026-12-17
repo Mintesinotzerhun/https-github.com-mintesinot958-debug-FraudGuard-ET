@@ -31,7 +31,8 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
   bool _showForm = false;
   bool _submitting = false;
 
-  bool get _isAdmin => AuthStore.instance.isAdmin;
+  bool get _canReview => AuthStore.instance.canReviewCommunityReports;
+  bool get _isSuperAdmin => AuthStore.instance.isSuperAdmin;
 
   String _categoryLabel(String category) =>
       L.t(_categories[category] ?? category);
@@ -40,7 +41,7 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
   void initState() {
     super.initState();
     _reports = _load();
-    if (_isAdmin) _trends = _loadTrends();
+    if (_canReview) _trends = _loadTrends();
   }
 
   @override
@@ -53,7 +54,7 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
   }
 
   Future<List<Map<String, dynamic>>> _load() async {
-    if (_isAdmin) {
+    if (_canReview) {
       return BackendApi.instance.communityReports(admin: true);
     }
 
@@ -77,12 +78,12 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
   Future<void> _refresh() async {
     setState(() {
       _reports = _load();
-      if (_isAdmin) _trends = _loadTrends();
+      if (_canReview) _trends = _loadTrends();
     });
     try {
       await Future.wait([
         _reports,
-        if (_isAdmin) _trends!,
+        if (_canReview) _trends!,
       ]);
     } catch (_) {
       // The list shows the error and a Retry button.
@@ -461,7 +462,7 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                if (_isAdmin)
+                if (_isSuperAdmin)
                   IconButton(
                     onPressed: () => _deleteReport(id),
                     tooltip: L.t('delete_report'),
@@ -470,7 +471,7 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
                       color: Colors.red,
                     ),
                   ),
-                if (_isAdmin || isMine)
+                if (_canReview || isMine)
                   Chip(
                     label: Text(statusLabel),
                     visualDensity: VisualDensity.compact,
@@ -494,7 +495,7 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
               const SizedBox(height: 4),
               Text('${L.t('provider')}: ${report['provider']}'),
             ],
-            if (_isAdmin && status == 'pending') ...[
+            if (_canReview && status == 'pending') ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
@@ -547,7 +548,7 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
             padding: const EdgeInsets.all(16),
             children: [
               Text(
-                _isAdmin
+                _canReview
                     ? L.t('community_report_review')
                     : L.t('community_reports'),
                 style: Theme.of(context)
@@ -557,15 +558,15 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                _isAdmin
+                _canReview
                     ? L.t('review_reports_note')
                     : L.t('community_reports_note'),
               ),
-              if (_isAdmin) ...[
+              if (_canReview) ...[
                 const SizedBox(height: 16),
                 _reportTrends(),
               ],
-              if (!_isAdmin) ...[
+              if (!_canReview) ...[
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed: () => setState(() => _showForm = !_showForm),
@@ -581,7 +582,7 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
                 ],
               ],
               const SizedBox(height: 16),
-              if (!_isAdmin) ...[
+              if (!_canReview) ...[
                 Text(
                   L.t('my_reports'),
                   style: Theme.of(context)
@@ -614,13 +615,13 @@ class _CommunityReportsScreenState extends State<CommunityReportsScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 32),
                   child: Center(
                     child: Text(
-                      _isAdmin
+                      _canReview
                           ? L.t('no_reports_to_review')
                           : L.t('no_community_reports'),
                     ),
                   ),
                 )
-              else if (_isAdmin)
+              else if (_canReview)
                 for (final report in reports) _reportCard(report)
               else if (!reports.any(
                 (item) => item['_is_mine'] != true,

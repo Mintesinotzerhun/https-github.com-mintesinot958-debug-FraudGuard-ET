@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../l10n.dart';
+import '../services/auth_store.dart';
 import '../services/backend_api.dart';
 
 class AdminManagementScreen extends StatefulWidget {
@@ -15,15 +16,22 @@ class AdminManagementScreen extends StatefulWidget {
 class _AdminManagementScreenState extends State<AdminManagementScreen> {
   bool _loading = true;
   List<Map<String, dynamic>> _videos = [];
+  List<Map<String, dynamic>> _invitations = [];
+  bool _loadingInvitations = false;
+  bool _creatingInvitation = false;
 
   final _titleController = TextEditingController();
   final _urlController = TextEditingController();
   final _descController = TextEditingController();
+  final _inviteEmailController = TextEditingController();
 
   String _selectedCategory = 'general';
   String _selectedPostType = 'video';
+  String _inviteRole = 'education_admin';
   File? _videoFile;
   File? _imageFile;
+
+  bool get _isSuperAdmin => AuthStore.instance.isSuperAdmin;
 
   @override
   void initState() {
@@ -32,22 +40,112 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
   }
 
   Future<void> _refreshData() async {
-    setState(() => _loading = true);
+    if (mounted) setState(() => _loading = true);
     try {
       final videos = await BackendApi.instance.listEducation();
+      if (!mounted) return;
       setState(() {
         _videos = videos;
         _loading = false;
       });
+      if (_isSuperAdmin) await _refreshInvitations();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${L.t('admin_load_fail')}: $e')),
         );
+        setState(() => _loading = false);
       }
-      setState(() => _loading = false);
     }
   }
+
+  Future<void> _refreshInvitations() async {
+    if (!_isSuperAdmin) return;
+    setState(() => _loadingInvitations = true);
+    try {
+      final invitations = await BackendApi.instance.listAdminInvitations();
+      if (mounted) setState(() => _invitations = invitations);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${L.t('admin_load_fail')}: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loadingInvitations = false);
+    }
+  }
+
+  Future<void> _createAdminInvitation() async {
+    final email = _inviteEmailController.text.trim();
+    if (email.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(L.t('enter_admin_email'))));
+      return;
+    }
+
+    setState(() => _creatingInvitation = true);
+    try {
+      await BackendApi.instance.createAdminInvitation(
+        email: email,
+        role: _inviteRole,
+      );
+      _inviteEmailController.clear();
+      await _refreshInvitations();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(L.t('admin_invitation_sent'))),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${L.t('admin_invitation_failed')}: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _creatingInvitation = false);
+    }
+  }
+
+  Future<void> _revokeAdminInvitation(Map<String, dynamic> invitation) async {
+    final shouldRevoke = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(L.t('revoke_invitation')),
+        content: Text(invitation['email'] as String),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(L.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(L.t('revoke')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || shouldRevoke != true) return;
+
+    try {
+      await BackendApi.instance
+          .revokeAdminInvitation((invitation['id'] as num).toInt());
+      await _refreshInvitations();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${L.t('admin_invitation_failed')}: $error')),
+        );
+      }
+    }
+  }
+
+  String _adminRoleLabel(String role) => switch (role) {
+        'education_admin' => L.t('education_publisher_role'),
+        'report_reviewer' => L.t('report_reviewer_role'),
+        _ => role,
+      };
 
   Future<void> _pickVideo() async {
     final picker = ImagePicker();
@@ -357,6 +455,107 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
         _ => L.t('video'),
       };
 
+  Widget _adminInvitations() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              L.t('invite_admins'),
+              style: Theme.of(context)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Text(L.t('admin_invitation_help')),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _inviteEmailController,
+              keyboardType: TextInputType.emailAddress,
+              decoration: InputDecoration(
+                labelText: L.t('admin_email'),
+                prefixIcon: const Icon(Icons.email_outlined),
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _inviteRole,
+              decoration: InputDecoration(
+                labelText: L.t('role'),
+                prefixIcon: const Icon(Icons.badge_outlined),
+              ),
+              items: [
+                DropdownMenuItem(
+                  value: 'education_admin',
+                  child: Text(L.t('education_publisher_role')),
+                ),
+                DropdownMenuItem(
+                  value: 'report_reviewer',
+                  child: Text(L.t('report_reviewer_role')),
+                ),
+              ],
+              onChanged: (role) {
+                if (role != null) setState(() => _inviteRole = role);
+              },
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _creatingInvitation ? null : _createAdminInvitation,
+              icon: _creatingInvitation
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.mail_outline),
+              label: Text(L.t('send_invitation')),
+            ),
+            const Divider(height: 32),
+            Text(
+              L.t('pending_invitations'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (_loadingInvitations)
+              const LinearProgressIndicator()
+            else if (_invitations.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(L.t('no_pending_invitations')),
+              )
+            else
+              for (final invitation in _invitations)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(invitation['email'] as String),
+                  subtitle: Text(
+                    '${_adminRoleLabel(invitation['role'] as String)} · '
+                    '${L.t('expires')} '
+                    '${DateTime.parse(invitation['expires_at'] as String).toLocal().toString().split('.').first}',
+                  ),
+                  trailing: IconButton(
+                    onPressed: () => _revokeAdminInvitation(invitation),
+                    tooltip: L.t('revoke_invitation'),
+                    icon: const Icon(Icons.cancel_outlined),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _inviteEmailController.dispose();
+    _titleController.dispose();
+    _urlController.dispose();
+    _descController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -373,6 +572,10 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_isSuperAdmin) ...[
+                    _adminInvitations(),
+                    const SizedBox(height: 24),
+                  ],
                   Text(L.t('create_education_content'),
                       style:
                           TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
@@ -520,22 +723,25 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
                                       .isNotEmpty
                               ? () => _viewVideo(video['video_url'])
                               : null,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.edit_outlined),
-                                onPressed: () => _editEducation(video),
-                                tooltip: L.t('edit_post'),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline,
-                                    color: Colors.red),
-                                onPressed: () => _deleteVideo(video['id']),
-                                tooltip: L.t('delete_post'),
-                              ),
-                            ],
-                          ),
+                          trailing: _isSuperAdmin
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined),
+                                      onPressed: () => _editEducation(video),
+                                      tooltip: L.t('edit_post'),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline,
+                                          color: Colors.red),
+                                      onPressed: () =>
+                                          _deleteVideo(video['id']),
+                                      tooltip: L.t('delete_post'),
+                                    ),
+                                  ],
+                                )
+                              : null,
                         ),
                       ),
                 ],

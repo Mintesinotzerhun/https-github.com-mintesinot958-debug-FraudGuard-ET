@@ -725,145 +725,39 @@ class ApiTests(unittest.TestCase):
                     db.delete(config)
                 db.commit()
 
-    def test_verified_merchant_profiles_control_qr_destinations(self) -> None:
-        with patch(
-            "app.main.settings",
-            SimpleNamespace(
-                admin_emails=frozenset({"merchant-admin@example.com"}),
-                jwt_secret="test-only-secret-with-more-than-32-characters",
-            ),
-        ):
-            admin_token = self.register("merchant-admin@example.com")
-        user_token = self.register("merchant-user@example.com")
-        created = self.client.post(
-            "/admin/merchants",
-            headers={"Authorization": f"Bearer {admin_token}"},
-            json={
-                "merchant_slug": "verified-market",
-                "merchant_name": "Verified Market",
-                "provider": "CBE",
-                "verified_destination": "https://pay.verified-market.example",
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        public = self.client.get("/merchants/verified")
-        self.assertEqual(public.status_code, 200)
-        self.assertIn(
-            "verified-market",
-            {profile["merchant_slug"] for profile in public.json()},
-        )
-        managed = self.client.get(
-            "/admin/merchants",
-            headers={"Authorization": f"Bearer {admin_token}"},
-        )
-        self.assertEqual(managed.status_code, 200, managed.text)
-        self.assertIn(
-            "verified-market",
-            {profile["merchant_slug"] for profile in managed.json()},
-        )
-        forbidden = self.client.get(
-            "/admin/merchants",
-            headers={"Authorization": f"Bearer {user_token}"},
-        )
-        self.assertEqual(forbidden.status_code, 403)
-
-        updated = self.client.patch(
-            "/admin/merchants/verified-market",
-            headers={"Authorization": f"Bearer {admin_token}"},
-            json={"active": False},
-        )
-        self.assertEqual(updated.status_code, 200, updated.text)
-        self.assertEqual(updated.json()["active"], False)
-        public_after_disable = self.client.get("/merchants/verified")
-        self.assertNotIn(
-            "verified-market",
-            {profile["merchant_slug"] for profile in public_after_disable.json()},
-        )
-        managed_after_disable = self.client.get(
-            "/admin/merchants",
-            headers={"Authorization": f"Bearer {admin_token}"},
-        )
-        disabled_profile = next(
-            profile
-            for profile in managed_after_disable.json()
-            if profile["merchant_slug"] == "verified-market"
-        )
-        self.assertFalse(disabled_profile["active"])
-
     @patch("app.main.verify_with_cheki")
-    def test_receipt_qr_compares_against_selected_active_merchant(
-        self, verify
-    ) -> None:
+    def test_receipt_qr_keeps_general_destination_safety_checks(self, verify) -> None:
         from app.cheki import ChekiResult
 
-        with patch(
-            "app.main.settings",
-            SimpleNamespace(
-                admin_emails=frozenset({"qr-admin@example.com"}),
-                jwt_secret="test-only-secret-with-more-than-32-characters",
-            ),
-        ):
-            admin_token = self.register("qr-admin@example.com")
-        user_token = self.register("qr-user@example.com")
-        created = self.client.post(
-            "/admin/merchants",
-            headers={"Authorization": f"Bearer {admin_token}"},
-            json={
-                "merchant_slug": "qr-test-market",
-                "merchant_name": "QR Test Market",
-                "verified_destination": "https://pay.qr-test-market.example",
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
+        user_token = self.register("qr-safety-user@example.com")
         verify.return_value = ChekiResult(
             verified=False,
-            decoded_only=True,
+            decoded_only=False,
             parsed=False,
             amount=None,
             details={},
-            reasons=[],
+            reasons=["The provider could not confirm this receipt."],
         )
 
-        matching = self.client.post(
+        response = self.client.post(
             "/transactions/verify",
             headers={"Authorization": f"Bearer {user_token}"},
             json={
                 "bank": "cbe",
-                "reference": "QR-MATCH-1",
-                "qr_data": "https://pay.qr-test-market.example/checkout",
-                "merchant_slug": "qr-test-market",
+                "reference": "QR-SAFETY-1",
+                "qr_data": "http://192.0.2.10/pay",
             },
         )
-        self.assertEqual(matching.status_code, 201, matching.text)
+        self.assertEqual(response.status_code, 201, response.text)
+        details = response.json()["verification_details"]
         self.assertEqual(
-            matching.json()["verification_details"]["qr_destination_status"],
-            "verified",
-        )
-
-        mismatching = self.client.post(
-            "/transactions/verify",
-            headers={"Authorization": f"Bearer {user_token}"},
-            json={
-                "bank": "cbe",
-                "reference": "QR-MISMATCH-1",
-                "qr_data": "https://fake-pay.example/checkout",
-                "merchant_slug": "qr-test-market",
-            },
-        )
-        self.assertEqual(mismatching.status_code, 201, mismatching.text)
-        self.assertEqual(
-            mismatching.json()["verification_details"]["qr_destination_status"],
+            details["qr_destination_status"],
             "suspicious",
         )
-        self.assertIn(
-            "R21",
-            {
-                rule["rule_id"]
-                for rule in mismatching.json()["verification_details"][
-                    "triggered_rules"
-                ]
-            },
-        )
+        rule_ids = {rule["rule_id"] for rule in details["triggered_rules"]}
+        self.assertTrue({"R18", "R19"}.issubset(rule_ids))
+        self.assertNotIn("R21", rule_ids)
+        self.assertNotIn("merchant_profile", details)
 
     def test_evidence_is_encrypted_owned_and_downloadable(self) -> None:
         token = self.register("evidence-user@example.com")
@@ -2601,6 +2495,124 @@ class ApiTests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(removed.status_code, 204)
+
+    def test_super_admin_invites_limited_admin_roles(self) -> None:
+        from dataclasses import replace
+        from app.config import settings as current_settings
+
+        super_email = "role-super-admin@example.com"
+        with patch(
+            "app.main.settings",
+            replace(current_settings, admin_emails=frozenset({super_email})),
+        ):
+            super_token = self.register(super_email)
+            super_headers = {"Authorization": f"Bearer {super_token}"}
+
+            with (
+                patch("app.main._smtp_email_configured", return_value=True),
+                patch("app.main._send_smtp_email") as send_invitation,
+            ):
+                education_invite = self.client.post(
+                    "/admin/invitations",
+                    headers=super_headers,
+                    json={
+                        "email": "role-educator@example.com",
+                        "role": "education_admin",
+                    },
+                )
+            self.assertEqual(education_invite.status_code, 201, education_invite.text)
+            send_invitation.assert_called_once()
+
+            education_token = self.register("role-educator@example.com")
+            education_headers = {"Authorization": f"Bearer {education_token}"}
+            education_me = self.client.get(
+                "/auth/me", headers=education_headers
+            ).json()
+            self.assertEqual(education_me["role"], "education_admin")
+
+            published = self.client.post(
+                "/admin/education/posts",
+                headers=education_headers,
+                data={
+                    "post_type": "text",
+                    "title": "Payment safety",
+                    "description": "Check the recipient before confirming payment.",
+                    "category": "security",
+                },
+            )
+            self.assertEqual(published.status_code, 201, published.text)
+            self.assertEqual(
+                self.client.get(
+                    "/admin/community/reports", headers=education_headers
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get("/admin/users", headers=education_headers).status_code,
+                403,
+            )
+
+            with (
+                patch("app.main._smtp_email_configured", return_value=True),
+                patch("app.main._send_smtp_email"),
+            ):
+                reviewer_invite = self.client.post(
+                    "/admin/invitations",
+                    headers=super_headers,
+                    json={
+                        "email": "role-reviewer@example.com",
+                        "role": "report_reviewer",
+                    },
+                )
+            self.assertEqual(reviewer_invite.status_code, 201, reviewer_invite.text)
+
+            reviewer_token = self.register("role-reviewer@example.com")
+            reviewer_headers = {"Authorization": f"Bearer {reviewer_token}"}
+            reporter_token = self.register("role-reporter@example.com")
+            submitted = self.client.post(
+                "/community/reports",
+                headers={"Authorization": f"Bearer {reporter_token}"},
+                json={
+                    "category": "phishing",
+                    "title": "Fake payment message",
+                    "description": "A message asked me to pay to a suspicious number.",
+                },
+            )
+            self.assertEqual(submitted.status_code, 201, submitted.text)
+
+            self.assertEqual(
+                self.client.get(
+                    "/admin/community/reports", headers=reviewer_headers
+                ).status_code,
+                200,
+            )
+            reviewed = self.client.patch(
+                f"/admin/community/reports/{submitted.json()['id']}",
+                headers=reviewer_headers,
+                json={"status": "rejected"},
+            )
+            self.assertEqual(reviewed.status_code, 200, reviewed.text)
+            self.assertEqual(
+                self.client.post(
+                    "/admin/education/posts",
+                    headers=reviewer_headers,
+                    data={
+                        "post_type": "text",
+                        "title": "Not allowed",
+                        "description": "This role cannot publish educational content.",
+                        "category": "security",
+                    },
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get("/admin/users", headers=reviewer_headers).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get("/admin/users", headers=super_headers).status_code,
+                200,
+            )
 
     def test_admin_can_publish_text_and_image_education_posts(self) -> None:
         import base64

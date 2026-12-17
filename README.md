@@ -78,6 +78,16 @@ rate-limited. Signup also requires a phone number, but the phone number is not
 verified by SMS. Password reset uses the same SMTP configuration. If SMTP is not
 configured, signup verification and password reset are unavailable.
 
+### Administrator roles
+
+Emails listed in `ADMIN_EMAILS` receive the existing full administrator access,
+which acts as the Super Admin role. Super Admins can invite new accounts as
+educational content publishers or community report reviewers. An invitee signs
+up with the invited email and verifies it before the assigned role is activated;
+invitations expire after seven days. The education role can publish content, and
+the reviewer role can review and moderate community reports. Both roles require
+SMTP to be configured and do not have access to other administrator tools.
+
 ### Administrator API provider management
 
 Administrators can select **API Providers** at the far right of the bottom

@@ -44,7 +44,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   late Future<Map<String, dynamic>> _modelEvaluation;
   late Future<Map<String, dynamic>> _retentionPolicy;
   late Future<List<Map<String, dynamic>>> _auditLogs;
-  late Future<List<Map<String, dynamic>>> _merchantProfiles;
   Timer? _notificationRefreshTimer;
 
   @override
@@ -60,7 +59,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _modelEvaluation = _loadModelEvaluation();
     _retentionPolicy = _loadRetentionPolicy();
     _auditLogs = _loadAuditLogs();
-    _merchantProfiles = _loadMerchantProfiles();
     _notificationRefreshTimer = Timer.periodic(
       const Duration(minutes: 1),
       (_) {
@@ -117,11 +115,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ? BackendApi.instance.securityAuditLogs()
           : Future.value(const <Map<String, dynamic>>[]);
 
-  Future<List<Map<String, dynamic>>> _loadMerchantProfiles() =>
-      AuthStore.instance.isAdmin
-          ? BackendApi.instance.adminMerchantProfiles()
-          : Future.value(const <Map<String, dynamic>>[]);
-
   @override
   void dispose() {
     _notificationRefreshTimer?.cancel();
@@ -140,7 +133,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _modelEvaluation = _loadModelEvaluation();
       _retentionPolicy = _loadRetentionPolicy();
       _auditLogs = _loadAuditLogs();
-      _merchantProfiles = _loadMerchantProfiles();
     });
     try {
       await Future.wait([
@@ -154,7 +146,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _modelEvaluation,
         _retentionPolicy,
         _auditLogs,
-        _merchantProfiles,
       ]);
     } catch (_) {
       // The FutureBuilders show their own errors and retry buttons.
@@ -189,112 +180,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         status: status,
       );
       if (mounted) setState(() => _privacyRequests = _loadPrivacyRequests());
-    } on ApiException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
-      }
-    }
-  }
-
-  Future<void> _addMerchantProfile() async {
-    final name = TextEditingController();
-    final slug = TextEditingController();
-    final provider = TextEditingController();
-    final destination = TextEditingController();
-    try {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(L.t('merchant_profile_add')),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: name,
-                  decoration: InputDecoration(
-                    labelText: L.t('merchant_profile_name'),
-                  ),
-                ),
-                TextField(
-                  controller: slug,
-                  decoration: InputDecoration(
-                    labelText: L.t('merchant_profile_slug'),
-                    helperText: L.t('merchant_profile_slug_help'),
-                  ),
-                ),
-                TextField(
-                  controller: provider,
-                  decoration: InputDecoration(
-                    labelText: L.t('merchant_profile_provider'),
-                  ),
-                ),
-                TextField(
-                  controller: destination,
-                  decoration: InputDecoration(
-                    labelText: L.t('merchant_profile_destination'),
-                    helperText: L.t('merchant_profile_destination_help'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(L.t('cancel')),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (name.text.trim().isEmpty ||
-                    slug.text.trim().isEmpty ||
-                    destination.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(L.t('merchant_profile_required'))),
-                  );
-                  return;
-                }
-                Navigator.pop(dialogContext, true);
-              },
-              child: Text(L.t('merchant_profile_add')),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true) return;
-      await BackendApi.instance.createMerchantProfile(
-        merchantName: name.text.trim(),
-        merchantSlug: slug.text.trim().toLowerCase(),
-        provider: provider.text.trim().isEmpty ? null : provider.text.trim(),
-        verifiedDestination: destination.text.trim(),
-      );
-      if (mounted) setState(() => _merchantProfiles = _loadMerchantProfiles());
-    } on ApiException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
-      }
-    } finally {
-      name.dispose();
-      slug.dispose();
-      provider.dispose();
-      destination.dispose();
-    }
-  }
-
-  Future<void> _setMerchantProfileActive(
-    Map<String, dynamic> profile,
-    bool active,
-  ) async {
-    try {
-      await BackendApi.instance.updateMerchantProfile(
-        profile['merchant_slug'].toString(),
-        active: active,
-      );
-      if (mounted) setState(() => _merchantProfiles = _loadMerchantProfiles());
     } on ApiException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -659,79 +544,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildMerchantProfiles() {
-    return Card(
-      child: ExpansionTile(
-        leading: const Icon(Icons.storefront_outlined),
-        title: Text(L.t('merchant_profiles_title')),
-        subtitle: Text(L.t('merchant_profiles_subtitle')),
-        children: [
-          FutureBuilder<List<Map<String, dynamic>>>(
-            future: _merchantProfiles,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return ListTile(
-                  title: Text(L.t('admin_load_fail')),
-                  trailing: IconButton(
-                    tooltip: L.t('retry'),
-                    onPressed: () => setState(
-                        () => _merchantProfiles = _loadMerchantProfiles()),
-                    icon: const Icon(Icons.refresh),
-                  ),
-                );
-              }
-              if (!snapshot.hasData) {
-                return const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: LinearProgressIndicator(),
-                );
-              }
-
-              final profiles = snapshot.data!;
-              return Column(
-                children: [
-                  if (profiles.isEmpty)
-                    ListTile(title: Text(L.t('merchant_profiles_empty'))),
-                  for (final profile in profiles)
-                    ListTile(
-                      title: Text(
-                        profile['merchant_name']?.toString() ??
-                            profile['merchant_slug'].toString(),
-                      ),
-                      subtitle: Text(
-                        [
-                          profile['merchant_slug']?.toString() ?? '',
-                          if (profile['provider'] != null)
-                            profile['provider'].toString(),
-                          profile['verified_destination']?.toString() ?? '',
-                        ].where((value) => value.isNotEmpty).join(' • '),
-                      ),
-                      trailing: Switch(
-                        value: profile['active'] == true,
-                        onChanged: (active) =>
-                            _setMerchantProfileActive(profile, active),
-                      ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: _addMerchantProfile,
-                        icon: const Icon(Icons.add),
-                        label: Text(L.t('merchant_profile_add')),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
   String _auditLogActor(Map<String, dynamic> log) {
     final actorEmail = log['actor_email'];
     if (actorEmail is String && actorEmail.isNotEmpty) return actorEmail;
@@ -938,7 +750,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _buildModelMonitoring(),
                 _buildModelEvaluation(),
                 _buildDataRetentionPolicy(),
-                _buildMerchantProfiles(),
                 _buildSecurityAuditLogs(),
               ],
               Card(

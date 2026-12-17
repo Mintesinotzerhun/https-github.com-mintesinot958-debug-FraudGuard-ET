@@ -17,7 +17,7 @@ class BackendApi {
   static final BackendApi instance = BackendApi._();
 
   static const _baseUrl =
-      'https://https-github-com-mintesinot958-debug-pyhw.onrender.com';
+      'https://https-github-com-mintesinot958-debug-9way.onrender.com';
 
   static String get baseUrl => _baseUrl;
 
@@ -154,8 +154,6 @@ class BackendApi {
       String? phoneNumber,
       String? expectedRecipient,
       String? qrData,
-      String? expectedDestination,
-      String? merchantSlug,
       String? evidenceUrl}) async {
     return await _request('POST', '/transactions/verify', body: {
       'bank': bank,
@@ -165,9 +163,6 @@ class BackendApi {
       if (phoneNumber != null) 'phone_number': phoneNumber,
       if (expectedRecipient != null) 'expected_recipient': expectedRecipient,
       if (qrData != null) 'qr_data': qrData,
-      if (expectedDestination != null)
-        'expected_destination': expectedDestination,
-      if (merchantSlug != null) 'merchant_slug': merchantSlug,
       if (evidenceUrl != null) 'evidence_url': evidenceUrl,
     }) as Map<String, dynamic>;
   }
@@ -468,54 +463,6 @@ class BackendApi {
     return data.cast<Map<String, dynamic>>();
   }
 
-  Future<List<Map<String, dynamic>>> verifiedMerchants() async {
-    final data = await _request('GET', '/merchants/verified') as List<dynamic>;
-    return data.cast<Map<String, dynamic>>();
-  }
-
-  Future<List<Map<String, dynamic>>> adminMerchantProfiles() async {
-    final data = await _request('GET', '/admin/merchants') as List<dynamic>;
-    return data.cast<Map<String, dynamic>>();
-  }
-
-  Future<Map<String, dynamic>> createMerchantProfile({
-    required String merchantSlug,
-    required String merchantName,
-    String? provider,
-    required String verifiedDestination,
-  }) async {
-    return await _request(
-      'POST',
-      '/admin/merchants',
-      body: {
-        'merchant_slug': merchantSlug,
-        'merchant_name': merchantName,
-        if (provider != null) 'provider': provider,
-        'verified_destination': verifiedDestination,
-      },
-    ) as Map<String, dynamic>;
-  }
-
-  Future<Map<String, dynamic>> updateMerchantProfile(
-    String merchantSlug, {
-    String? merchantName,
-    String? provider,
-    String? verifiedDestination,
-    bool? active,
-  }) async {
-    return await _request(
-      'PATCH',
-      '/admin/merchants/${Uri.encodeComponent(merchantSlug)}',
-      body: {
-        if (merchantName != null) 'merchant_name': merchantName,
-        if (provider != null) 'provider': provider,
-        if (verifiedDestination != null)
-          'verified_destination': verifiedDestination,
-        if (active != null) 'active': active,
-      },
-    ) as Map<String, dynamic>;
-  }
-
   Future<Map<String, dynamic>> reconciliation() async {
     return await _request('GET', '/reconciliation') as Map<String, dynamic>;
   }
@@ -781,6 +728,25 @@ class BackendApi {
   Future<List<Map<String, dynamic>>> listUsers() async {
     final data = await _request('GET', '/admin/users') as List<dynamic>;
     return data.cast<Map<String, dynamic>>();
+  }
+
+  Future<List<Map<String, dynamic>>> listAdminInvitations() async {
+    final data = await _request('GET', '/admin/invitations') as List<dynamic>;
+    return data.cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createAdminInvitation({
+    required String email,
+    required String role,
+  }) async {
+    return await _request('POST', '/admin/invitations', body: {
+      'email': email,
+      'role': role,
+    }) as Map<String, dynamic>;
+  }
+
+  Future<void> revokeAdminInvitation(int id) async {
+    await _request('DELETE', '/admin/invitations/$id');
   }
 
   Future<List<Map<String, dynamic>>> listEducation() async {

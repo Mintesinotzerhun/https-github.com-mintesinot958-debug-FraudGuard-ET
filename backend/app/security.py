@@ -114,5 +114,23 @@ def get_current_user(
 
 def require_admin(user: User = Depends(get_current_user)) -> User:
     if user.role != "admin":
-        raise HTTPException(status_code=403, detail="Administrator access is required.")
+        raise HTTPException(status_code=403, detail="Super administrator access is required.")
+    return user
+
+
+def require_education_admin(user: User = Depends(get_current_user)) -> User:
+    if user.role not in {"admin", "education_admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Educational content publishing access is required.",
+        )
+    return user
+
+
+def require_report_reviewer(user: User = Depends(get_current_user)) -> User:
+    if user.role not in {"admin", "report_reviewer"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Community report review access is required.",
+        )
     return user

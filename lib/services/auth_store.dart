@@ -14,7 +14,12 @@ class AuthStore extends ChangeNotifier {
   Map<String, dynamic>? user;
 
   bool get isAuthenticated => _api.isAuthenticated;
-  bool get isAdmin => user?['role'] == 'admin';
+  bool get isSuperAdmin => user?['role'] == 'admin';
+  bool get isAdmin => isSuperAdmin;
+  bool get canManageEducation =>
+      isSuperAdmin || user?['role'] == 'education_admin';
+  bool get canReviewCommunityReports =>
+      isSuperAdmin || user?['role'] == 'report_reviewer';
 
   Future<void> login(String email, String password) async {
     user = await _api.login(email, password);

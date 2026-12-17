@@ -127,6 +127,7 @@ class _MainScreenState extends State<MainScreen> {
       builder: (context, _) {
         final authenticated = AuthStore.instance.isAuthenticated;
         final isAdmin = AuthStore.instance.isAdmin;
+        final canManageEducation = AuthStore.instance.canManageEducation;
 
         if (!authenticated) {
           return AuthScreen(
@@ -149,7 +150,7 @@ class _MainScreenState extends State<MainScreen> {
             title: Text(L.t('app_title'),
                 style: TextStyle(fontWeight: FontWeight.w900)),
             actions: [
-              if (isAdmin)
+              if (canManageEducation)
                 IconButton(
                   icon: const Icon(Icons.admin_panel_settings,
                       color: Colors.orange),

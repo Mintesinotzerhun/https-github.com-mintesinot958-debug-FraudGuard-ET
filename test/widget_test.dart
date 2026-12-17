@@ -27,7 +27,7 @@ void main() {
     final preferences = await SharedPreferences.getInstance();
     expect(
       BackendApi.baseUrl,
-      'https://https-github-com-mintesinot958-debug-pyhw.onrender.com',
+      'https://https-github-com-mintesinot958-debug-9way.onrender.com',
     );
     expect(preferences.containsKey('api_base_url'), isFalse);
   });

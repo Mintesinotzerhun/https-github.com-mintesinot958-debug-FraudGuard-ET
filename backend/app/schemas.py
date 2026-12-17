@@ -44,8 +44,23 @@ class PasswordResetComplete(BaseModel):
 class UserResponse(BaseModel):
     id: int
     email: EmailStr
-    role: Literal["user", "admin"]
+    role: Literal["user", "admin", "education_admin", "report_reviewer"]
     created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdminInvitationCreate(BaseModel):
+    email: EmailStr
+    role: Literal["education_admin", "report_reviewer"]
+
+
+class AdminInvitationResponse(BaseModel):
+    id: int
+    email: EmailStr
+    role: Literal["education_admin", "report_reviewer"]
+    created_at: datetime
+    expires_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -113,8 +128,6 @@ class ReceiptSubmission(BaseModel):
     phone_number: str | None = Field(default=None, max_length=32)
     expected_recipient: str | None = Field(default=None, max_length=200)
     qr_data: str | None = Field(default=None, max_length=8192)
-    expected_destination: str | None = Field(default=None, max_length=500)
-    merchant_slug: str | None = Field(default=None, max_length=80)
     evidence_url: str | None = Field(default=None, max_length=500)
 
 
@@ -529,36 +542,6 @@ class CommunityReportSubmission(BaseModel):
 
 class CommunityReportStatusUpdate(BaseModel):
     status: Literal["published", "rejected"]
-
-
-class MerchantVerificationProfileCreate(BaseModel):
-    merchant_slug: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    merchant_name: str = Field(min_length=2, max_length=200)
-    provider: str | None = Field(default=None, max_length=100)
-    verified_destination: str = Field(min_length=4, max_length=500)
-    active: bool = True
-
-
-class MerchantVerificationProfileUpdate(BaseModel):
-    merchant_name: str | None = Field(default=None, max_length=200)
-    provider: str | None = Field(default=None, max_length=100)
-    verified_destination: str | None = Field(default=None, max_length=500)
-    active: bool | None = None
-
-
-class MerchantVerificationProfileResponse(BaseModel):
-    id: int
-    merchant_slug: str
-    merchant_name: str
-    provider: str | None
-    verified_destination: str
-    active: bool
-    verified_by: int
-    verified_at: datetime
-    created_at: datetime
-    updated_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class FraudIntelligenceIndicatorCreate(BaseModel):

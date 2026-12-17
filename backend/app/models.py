@@ -36,6 +36,22 @@ class User(Base):
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="user")
 
 
+class AdminInvitation(Base):
+    __tablename__ = "admin_invitations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    role: Mapped[str] = mapped_column(String(20))
+    invited_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class PasswordResetToken(Base):
     __tablename__ = "password_reset_tokens"
 
@@ -83,27 +99,6 @@ class UserSession(Base):
     )
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
-    )
-
-
-class MerchantVerificationProfile(Base):
-    __tablename__ = "merchant_verification_profiles"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    merchant_slug: Mapped[str] = mapped_column(String(80), unique=True, index=True)
-    merchant_name: Mapped[str] = mapped_column(String(200))
-    provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    verified_destination: Mapped[str] = mapped_column(String(500))
-    active: Mapped[bool] = mapped_column(default=True, index=True)
-    verified_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    verified_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, onupdate=utc_now
     )
 
 

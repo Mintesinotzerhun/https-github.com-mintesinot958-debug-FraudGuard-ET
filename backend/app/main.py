@@ -69,6 +69,7 @@ from .provider_connector import (
     verify_transaction as verify_provider_transaction,
 )
 from .models import (
+    AdminInvitation,
     CommunityReport,
     FraudFeedbackTrainingSample,
     FraudIntelligenceIndicator,
@@ -82,7 +83,6 @@ from .models import (
     UserPrivacySettings,
     EvidenceRecord,
     EvidenceCustodyEvent,
-    MerchantVerificationProfile,
     UserSession,
     ExpectedPayment,
     Transaction,
@@ -99,6 +99,8 @@ from .models import (
     EmailVerificationToken,
 )
 from .schemas import (
+    AdminInvitationCreate,
+    AdminInvitationResponse,
     AuthResponse,
     EmailVerificationRequest,
     EmailVerificationResendRequest,
@@ -117,9 +119,6 @@ from .schemas import (
     SharedFraudIntelligenceIndicatorResponse,
     SecurityAuditLogResponse,
     UserSessionResponse,
-    MerchantVerificationProfileCreate,
-    MerchantVerificationProfileResponse,
-    MerchantVerificationProfileUpdate,
     IncidentEscalationCreate,
     IncidentEscalationResponse,
     IncidentEscalationUpdate,
@@ -175,6 +174,8 @@ from .security import (
     get_current_user,
     hash_password,
     require_admin,
+    require_education_admin,
+    require_report_reviewer,
     verify_password,
 )
 
@@ -1491,7 +1492,7 @@ async def add_education(
     video_url: str = Form(None),
     video_file: UploadFile = File(None),
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin)
+    _: User = Depends(require_education_admin)
 ):
     final_url = video_url
     if video_file:
@@ -1527,7 +1528,7 @@ async def add_education_post(
     category: str = Form("general"),
     image_file: UploadFile | None = File(None),
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_education_admin),
 ):
     title = title.strip()
     description = description.strip()
@@ -1742,6 +1743,26 @@ def verify_email(
         db.commit()
         raise HTTPException(status_code=400, detail=_EMAIL_VERIFICATION_INVALID_MESSAGE)
 
+    invitation = db.scalar(
+        select(AdminInvitation).where(
+            AdminInvitation.email == user.email,
+            AdminInvitation.accepted_at.is_(None),
+            AdminInvitation.expires_at > now,
+        )
+    )
+    if invitation is not None and user.email not in settings.admin_emails:
+        user.role = invitation.role
+        invitation.accepted_at = now
+        _audit(
+            db,
+            "admin.invitation.accepted",
+            actor=user,
+            resource_type="admin_invitation",
+            resource_id=invitation.id,
+            request=request,
+            metadata={"role": invitation.role},
+        )
+
     user.email_verified = True
     verification_token.used_at = now
     db.execute(
@@ -1851,7 +1872,7 @@ def list_my_community_reports(
 )
 def admin_list_community_reports(
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_report_reviewer),
 ):
     return list(
         db.scalars(
@@ -1866,7 +1887,7 @@ def admin_list_community_reports(
 def community_report_trends(
     days: int = Query(default=30, ge=0, le=365),
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_report_reviewer),
 ):
     filters = [CommunityReport.status.in_(("published", "rejected"))]
     if days:
@@ -1918,7 +1939,7 @@ def admin_update_community_report(
     report_id: int,
     body: CommunityReportStatusUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_report_reviewer),
 ):
     report = db.get(CommunityReport, report_id)
     if report is None:
@@ -2532,6 +2553,155 @@ def delete_education(content_id: int, db: Session = Depends(get_db), _: User = D
 def admin_list_users(db: Session = Depends(get_db), _: User = Depends(require_admin)):
     return list(db.scalars(select(User).order_by(User.created_at.desc())))
 
+
+@app.post(
+    "/admin/invitations",
+    response_model=AdminInvitationResponse,
+    status_code=201,
+)
+def create_admin_invitation(
+    body: AdminInvitationCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    super_admin: User = Depends(require_admin),
+):
+    if not _smtp_email_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Admin invitations require configured email on the server.",
+        )
+
+    email = str(body.email).strip().lower()
+    if email in settings.admin_emails:
+        raise HTTPException(
+            status_code=409,
+            detail="This email is already configured as a super administrator.",
+        )
+    if db.scalar(select(User).where(User.email == email)) is not None:
+        raise HTTPException(status_code=409, detail="An account already uses this email.")
+
+    now = datetime.now(timezone.utc)
+    invitation = db.scalar(
+        select(AdminInvitation).where(AdminInvitation.email == email)
+    )
+    if invitation is not None and db.scalar(
+        select(AdminInvitation.id).where(
+            AdminInvitation.id == invitation.id,
+            AdminInvitation.expires_at > now,
+        )
+    ) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="An active or accepted invitation already exists for this email.",
+        )
+
+    expires_at = now + timedelta(days=7)
+    if invitation is None:
+        invitation = AdminInvitation(
+            email=email,
+            role=body.role,
+            invited_by_user_id=super_admin.id,
+            created_at=now,
+            expires_at=expires_at,
+        )
+        db.add(invitation)
+    else:
+        invitation.role = body.role
+        invitation.invited_by_user_id = super_admin.id
+        invitation.created_at = now
+        invitation.expires_at = expires_at
+        invitation.accepted_at = None
+
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="An invitation already exists for this email.",
+        ) from exc
+
+    role_label = (
+        "educational content publisher"
+        if body.role == "education_admin"
+        else "community report reviewer"
+    )
+    try:
+        _send_smtp_email(
+            email,
+            "FraudGuard administrator invitation",
+            f"You have been invited to join FraudGuard as a {role_label}.\n\n"
+            "Create your account in the FraudGuard app using this email address. "
+            "After you verify your email, your assigned role will be activated. "
+            "This invitation expires in 7 days.",
+        )
+    except (OSError, ValueError, smtplib.SMTPException) as exc:
+        db.rollback()
+        logger.exception("Could not send admin invitation email.")
+        raise HTTPException(
+            status_code=503,
+            detail="Could not send the invitation email. Check the email settings and try again.",
+        ) from exc
+
+    _audit(
+        db,
+        "admin.invitation.created",
+        actor=super_admin,
+        resource_type="admin_invitation",
+        resource_id=invitation.id,
+        request=request,
+        metadata={"email": email, "role": body.role},
+    )
+    db.commit()
+    db.refresh(invitation)
+    return invitation
+
+
+@app.get(
+    "/admin/invitations",
+    response_model=list[AdminInvitationResponse],
+)
+def list_admin_invitations(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    now = datetime.now(timezone.utc)
+    return list(
+        db.scalars(
+            select(AdminInvitation)
+            .where(
+                AdminInvitation.accepted_at.is_(None),
+                AdminInvitation.expires_at > now,
+            )
+            .order_by(AdminInvitation.created_at.desc())
+            .limit(100)
+        )
+    )
+
+
+@app.delete("/admin/invitations/{invitation_id}", status_code=204)
+def revoke_admin_invitation(
+    invitation_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    super_admin: User = Depends(require_admin),
+):
+    invitation = db.get(AdminInvitation, invitation_id)
+    if invitation is None or invitation.accepted_at is not None:
+        raise HTTPException(status_code=404, detail="Pending invitation not found.")
+    db.delete(invitation)
+    _audit(
+        db,
+        "admin.invitation.revoked",
+        actor=super_admin,
+        resource_type="admin_invitation",
+        resource_id=invitation_id,
+        request=request,
+    )
+    db.commit()
+    return None
+
+
 @app.get("/auth/me", response_model=UserResponse)
 def auth_me(user: User = Depends(get_current_user)):
     return user
@@ -2580,81 +2750,6 @@ def logout_all_sessions(
     _audit(db, "auth.logout_all", actor=user)
     db.commit()
     return None
-
-
-@app.get("/merchants/verified", response_model=list[MerchantVerificationProfileResponse])
-def list_verified_merchants(db: Session = Depends(get_db)):
-    return list(db.scalars(
-        select(MerchantVerificationProfile)
-        .where(MerchantVerificationProfile.active == True)
-        .order_by(MerchantVerificationProfile.merchant_name)
-    ))
-
-
-@app.get("/admin/merchants", response_model=list[MerchantVerificationProfileResponse])
-def admin_list_merchant_profiles(
-    db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
-):
-    return list(db.scalars(
-        select(MerchantVerificationProfile).order_by(
-            MerchantVerificationProfile.merchant_name
-        )
-    ))
-
-
-@app.post("/admin/merchants", response_model=MerchantVerificationProfileResponse, status_code=201)
-def create_merchant_profile(
-    body: MerchantVerificationProfileCreate,
-    db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
-):
-    existing = db.scalar(
-        select(MerchantVerificationProfile).where(
-            MerchantVerificationProfile.merchant_slug == body.merchant_slug
-        )
-    )
-    if existing:
-        raise HTTPException(status_code=409, detail="A merchant profile with this slug already exists.")
-    item = MerchantVerificationProfile(
-        merchant_slug=body.merchant_slug,
-        merchant_name=body.merchant_name,
-        provider=body.provider,
-        verified_destination=body.verified_destination,
-        active=body.active,
-        verified_by=admin.id,
-    )
-    db.add(item)
-    db.commit()
-    db.refresh(item)
-    return item
-
-
-@app.patch("/admin/merchants/{merchant_slug}", response_model=MerchantVerificationProfileResponse)
-def update_merchant_profile(
-    merchant_slug: str,
-    body: MerchantVerificationProfileUpdate,
-    db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
-):
-    item = db.scalar(
-        select(MerchantVerificationProfile).where(
-            MerchantVerificationProfile.merchant_slug == merchant_slug
-        )
-    )
-    if item is None:
-        raise HTTPException(status_code=404, detail="Merchant profile not found.")
-    if body.merchant_name is not None:
-        item.merchant_name = body.merchant_name
-    if body.provider is not None:
-        item.provider = body.provider
-    if body.verified_destination is not None:
-        item.verified_destination = body.verified_destination
-    if body.active is not None:
-        item.active = body.active
-    db.commit()
-    db.refresh(item)
-    return item
 
 
 def _provider_slug(name: str) -> str:
@@ -3470,21 +3565,6 @@ def verify_receipt(body: ReceiptSubmission, db: Session = Depends(get_db), user:
         )
         if evidence_record is None:
             raise HTTPException(status_code=404, detail="Evidence not found or not owned by this user.")
-    merchant_profile = (
-        db.scalar(
-            select(MerchantVerificationProfile).where(
-                MerchantVerificationProfile.merchant_slug == body.merchant_slug,
-                MerchantVerificationProfile.active == True,
-            )
-        )
-        if body.merchant_slug
-        else None
-    )
-    effective_expected_destination = (
-        merchant_profile.verified_destination
-        if merchant_profile
-        else body.expected_destination
-    )
     tx_reference = body.reference
     has_receipt_identifier = bool(body.reference or body.qr_data)
     bank_config = (
@@ -3857,25 +3937,15 @@ def verify_receipt(body: ReceiptSubmission, db: Session = Depends(get_db), user:
     findings += receipt_rules(image_hash=image_hash, duplicate_hash=duplicate_hash,
         entered_amount=body.amount, actual_amount=amount,
         required_missing=(["provider"] if not body.bank else []) + (["transaction reference or QR data"] if not has_receipt_identifier else []) + (["valid transaction amount"] if amount <= 0 else []))
-    qr_findings = qr_destination_rules(
-        qr_data=body.qr_data,
-        expected_destination=effective_expected_destination,
-    )
+    qr_findings = qr_destination_rules(qr_data=body.qr_data)
     findings += qr_findings
     findings += recipient_findings
     findings += intelligence.findings
     verification_details["qr_destination_status"] = (
         "suspicious" if qr_findings
-        else "verified" if body.qr_data and effective_expected_destination
         else "decoded" if body.qr_data
         else "not_applicable"
     )
-    if merchant_profile:
-        verification_details["merchant_profile"] = {
-            "merchant_slug": merchant_profile.merchant_slug,
-            "merchant_name": merchant_profile.merchant_name,
-            "verified_destination": merchant_profile.verified_destination,
-        }
     unified = assess_comprehensive(
         base_assessment=assessment,
         base_score=max(extra_points, assessment.score if not findings else 0),
@@ -4988,6 +5058,9 @@ def _delete_user_personal_data(
         update(UserDataRequest)
         .where(UserDataRequest.user_id == user.id)
         .values(user_id=None, requested_by_email=None, reason=None)
+    )
+    db.execute(
+        delete(AdminInvitation).where(AdminInvitation.email == user.email)
     )
     request_item.status = "completed"
     request_item.user_id = None
