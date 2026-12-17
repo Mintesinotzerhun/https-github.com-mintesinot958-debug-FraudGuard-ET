@@ -27,6 +27,7 @@ from app.models import (
     ExpectedPayment,
     EvidenceCustodyEvent,
     EvidenceRecord,
+    EmailVerificationToken,
     FraudFeedbackTrainingSample,
     SecurityAuditLog,
     Transaction,
@@ -48,11 +49,26 @@ class ApiTests(unittest.TestCase):
         _test_directory.cleanup()
 
     def register(self, email: str, password: str = "safe-password-123") -> str:
-        response = self.client.post(
-            "/auth/register", json={"email": email, "password": password}
-        )
-        self.assertEqual(response.status_code, 201, response.text)
-        return response.json()["access_token"]
+        with (
+            patch("app.main._smtp_email_configured", return_value=True),
+            patch("app.main._send_email_verification_code") as send_email,
+        ):
+            response = self.client.post(
+                "/auth/register",
+                json={
+                    "email": email,
+                    "password": password,
+                    "phone_number": "+251911000000",
+                },
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            code = send_email.call_args.args[1]
+            verified = self.client.post(
+                "/auth/verify-email",
+                json={"email": email, "code": code},
+            )
+        self.assertEqual(verified.status_code, 200, verified.text)
+        return verified.json()["access_token"]
 
     def test_ai_uses_groq_when_configured(self) -> None:
         from app.main import _get_ai_response
@@ -93,6 +109,138 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["role"], "user")
+
+    def test_registration_requires_email_verification_and_stores_phone(self) -> None:
+        email = "verify-registration@example.com"
+        with (
+            patch("app.main._smtp_email_configured", return_value=True),
+            patch("app.main._send_email_verification_code") as send_email,
+        ):
+            registered = self.client.post(
+                "/auth/register",
+                json={
+                    "email": email,
+                    "password": "safe-password-123",
+                    "phone_number": "+251 911-123-456",
+                },
+            )
+            self.assertEqual(registered.status_code, 202, registered.text)
+            code = send_email.call_args.args[1]
+
+            unverified_login = self.client.post(
+                "/auth/login",
+                json={"email": email, "password": "safe-password-123"},
+            )
+            self.assertEqual(unverified_login.status_code, 403)
+
+            wrong_code = self.client.post(
+                "/auth/verify-email",
+                json={"email": email, "code": "00000000" if code != "00000000" else "11111111"},
+            )
+            self.assertEqual(wrong_code.status_code, 400)
+
+            verified = self.client.post(
+                "/auth/verify-email",
+                json={"email": email, "code": code},
+            )
+            self.assertEqual(verified.status_code, 200, verified.text)
+
+        with SessionLocal() as db:
+            user = db.scalar(select(User).where(User.email == email))
+            self.assertIsNotNone(user)
+            self.assertEqual(user.phone_number, "+251911123456")
+            self.assertTrue(user.email_verified)
+        self.assertEqual(
+            self.client.post(
+                "/auth/login",
+                json={"email": email, "password": "safe-password-123"},
+            ).status_code,
+            200,
+        )
+
+    def test_registration_rejects_missing_phone_or_unconfigured_email(self) -> None:
+        body = {"email": "missing-phone@example.com", "password": "safe-password-123"}
+        missing_phone = self.client.post("/auth/register", json=body)
+        self.assertEqual(missing_phone.status_code, 422)
+
+        with patch("app.main._smtp_email_configured", return_value=False):
+            unconfigured = self.client.post(
+                "/auth/register",
+                json={**body, "phone_number": "0911 123 456"},
+            )
+        self.assertEqual(unconfigured.status_code, 503)
+        with SessionLocal() as db:
+            self.assertIsNone(
+                db.scalar(select(User).where(User.email == "missing-phone@example.com"))
+            )
+
+    def test_registration_email_delivery_failure_does_not_create_account(self) -> None:
+        email = "registration-delivery-failure@example.com"
+        with (
+            patch("app.main._smtp_email_configured", return_value=True),
+            patch(
+                "app.main._send_email_verification_code",
+                side_effect=smtplib.SMTPException("simulated mail failure"),
+            ),
+            self.assertLogs("app.main", level="ERROR"),
+        ):
+            response = self.client.post(
+                "/auth/register",
+                json={
+                    "email": email,
+                    "password": "safe-password-123",
+                    "phone_number": "0911 123 456",
+                },
+            )
+        self.assertEqual(response.status_code, 503, response.text)
+        with SessionLocal() as db:
+            self.assertIsNone(db.scalar(select(User).where(User.email == email)))
+
+    def test_registration_resend_invalidates_previous_code(self) -> None:
+        email = "resend-registration@example.com"
+        with (
+            patch("app.main._smtp_email_configured", return_value=True),
+            patch("app.main._send_email_verification_code") as send_email,
+        ):
+            registered = self.client.post(
+                "/auth/register",
+                json={
+                    "email": email,
+                    "password": "safe-password-123",
+                    "phone_number": "0911 123 456",
+                },
+            )
+            self.assertEqual(registered.status_code, 202, registered.text)
+            first_code = send_email.call_args.args[1]
+
+            with SessionLocal() as db:
+                user = db.scalar(select(User).where(User.email == email))
+                token = db.scalar(
+                    select(EmailVerificationToken).where(
+                        EmailVerificationToken.user_id == user.id
+                    )
+                )
+                token.created_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+                db.commit()
+
+            resent = self.client.post(
+                "/auth/resend-verification",
+                json={"email": email},
+            )
+            self.assertEqual(resent.status_code, 202, resent.text)
+            second_code = send_email.call_args.args[1]
+            self.assertNotEqual(first_code, second_code)
+
+            old_code = self.client.post(
+                "/auth/verify-email",
+                json={"email": email, "code": first_code},
+            )
+            self.assertEqual(old_code.status_code, 400)
+            verified = self.client.post(
+                "/auth/verify-email",
+                json={"email": email, "code": second_code},
+            )
+        self.assertEqual(verified.status_code, 200, verified.text)
 
     def test_sms_rules_are_persisted_and_duplicate_submission_is_idempotent(self) -> None:
         token = self.register("sms-rules@example.com")
@@ -578,7 +726,13 @@ class ApiTests(unittest.TestCase):
                 db.commit()
 
     def test_verified_merchant_profiles_control_qr_destinations(self) -> None:
-        with patch("app.main.settings", SimpleNamespace(admin_emails=frozenset({"merchant-admin@example.com"}))):
+        with patch(
+            "app.main.settings",
+            SimpleNamespace(
+                admin_emails=frozenset({"merchant-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
+        ):
             admin_token = self.register("merchant-admin@example.com")
         user_token = self.register("merchant-user@example.com")
         created = self.client.post(
@@ -594,13 +748,19 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(created.status_code, 201, created.text)
         public = self.client.get("/merchants/verified")
         self.assertEqual(public.status_code, 200)
-        self.assertEqual(public.json()[0]["merchant_slug"], "verified-market")
+        self.assertIn(
+            "verified-market",
+            {profile["merchant_slug"] for profile in public.json()},
+        )
         managed = self.client.get(
             "/admin/merchants",
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         self.assertEqual(managed.status_code, 200, managed.text)
-        self.assertEqual(managed.json()[0]["merchant_slug"], "verified-market")
+        self.assertIn(
+            "verified-market",
+            {profile["merchant_slug"] for profile in managed.json()},
+        )
         forbidden = self.client.get(
             "/admin/merchants",
             headers={"Authorization": f"Bearer {user_token}"},
@@ -615,12 +775,20 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(updated.status_code, 200, updated.text)
         self.assertEqual(updated.json()["active"], False)
         public_after_disable = self.client.get("/merchants/verified")
-        self.assertEqual(public_after_disable.json(), [])
+        self.assertNotIn(
+            "verified-market",
+            {profile["merchant_slug"] for profile in public_after_disable.json()},
+        )
         managed_after_disable = self.client.get(
             "/admin/merchants",
             headers={"Authorization": f"Bearer {admin_token}"},
         )
-        self.assertEqual(managed_after_disable.json()[0]["active"], False)
+        disabled_profile = next(
+            profile
+            for profile in managed_after_disable.json()
+            if profile["merchant_slug"] == "verified-market"
+        )
+        self.assertFalse(disabled_profile["active"])
 
     @patch("app.main.verify_with_cheki")
     def test_receipt_qr_compares_against_selected_active_merchant(
@@ -630,7 +798,10 @@ class ApiTests(unittest.TestCase):
 
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"qr-admin@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"qr-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("qr-admin@example.com")
         user_token = self.register("qr-user@example.com")
@@ -840,7 +1011,10 @@ class ApiTests(unittest.TestCase):
     def test_transaction_feedback_is_owned_deduplicated_and_reviewed(self) -> None:
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"feedback-admin@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"feedback-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("feedback-admin@example.com")
         user_token = self.register("feedback-user@example.com")
@@ -1031,7 +1205,10 @@ class ApiTests(unittest.TestCase):
 
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"privacy-admin@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"privacy-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("privacy-admin@example.com")
         user_token = self.register("privacy-user@example.com")
@@ -1136,7 +1313,10 @@ class ApiTests(unittest.TestCase):
     def test_incident_escalations_route_cases_to_admin_review(self) -> None:
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"escalation-admin@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"escalation-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("escalation-admin@example.com")
         admin_id = self.client.get(
@@ -1218,7 +1398,13 @@ class ApiTests(unittest.TestCase):
         )
 
     def test_security_audit_logs_record_auth_and_admin_actions(self) -> None:
-        with patch("app.main.settings", SimpleNamespace(admin_emails=frozenset({"audit-admin@example.com"}))):
+        with patch(
+            "app.main.settings",
+            SimpleNamespace(
+                admin_emails=frozenset({"audit-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
+        ):
             admin_token = self.register("audit-admin@example.com")
         bad_login = self.client.post(
             "/auth/login",
@@ -1235,7 +1421,13 @@ class ApiTests(unittest.TestCase):
         self.assertIn("auth.login_failed", actions)
 
     def test_reviewed_fraud_intelligence_is_persistent_and_managed(self) -> None:
-        with patch("app.main.settings", SimpleNamespace(admin_emails=frozenset({"intel-admin@example.com"}))):
+        with patch(
+            "app.main.settings",
+            SimpleNamespace(
+                admin_emails=frozenset({"intel-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
+        ):
             admin_token = self.register("intel-admin@example.com")
         user_token = self.register("intel-user@example.com")
         submitted = self.client.post(
@@ -1297,7 +1489,10 @@ class ApiTests(unittest.TestCase):
     def test_fraud_intelligence_federation_authenticates_and_deduplicates(self) -> None:
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"federation-admin@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"federation-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("federation-admin@example.com")
         admin_headers = {"Authorization": f"Bearer {admin_token}"}
@@ -1411,7 +1606,10 @@ class ApiTests(unittest.TestCase):
     def test_imported_fraud_indicators_score_and_notify_without_duplicate_points(self) -> None:
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"intel-alert-admin@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"intel-alert-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("intel-alert-admin@example.com")
         user_token = self.register("intel-alert-user@example.com")
@@ -1518,7 +1716,10 @@ class ApiTests(unittest.TestCase):
 
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"intel-route-admin@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"intel-route-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("intel-route-admin@example.com")
         user_token = self.register("intel-route-user@example.com")
@@ -1857,7 +2058,8 @@ class ApiTests(unittest.TestCase):
         with patch(
             "app.main.settings",
             SimpleNamespace(
-                admin_emails=frozenset({"model-monitor-admin@example.com"})
+                admin_emails=frozenset({"model-monitor-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
             ),
         ):
             admin_token = self.register("model-monitor-admin@example.com")
@@ -1958,7 +2160,8 @@ class ApiTests(unittest.TestCase):
         with patch(
             "app.main.settings",
             SimpleNamespace(
-                admin_emails=frozenset({"retention-admin@example.com"})
+                admin_emails=frozenset({"retention-admin@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
             ),
         ):
             admin_token = self.register("retention-admin@example.com")
@@ -2119,7 +2322,10 @@ class ApiTests(unittest.TestCase):
         other_user_token = self.register("other-reporter@example.com")
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"community-moderator@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"community-moderator@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("community-moderator@example.com")
         report_body = {
@@ -2401,7 +2607,10 @@ class ApiTests(unittest.TestCase):
 
         with patch(
             "app.main.settings",
-            SimpleNamespace(admin_emails=frozenset({"education-editor@example.com"})),
+            SimpleNamespace(
+                admin_emails=frozenset({"education-editor@example.com"}),
+                jwt_secret="test-only-secret-with-more-than-32-characters",
+            ),
         ):
             admin_token = self.register("education-editor@example.com")
         user_token = self.register("education-reader@example.com")

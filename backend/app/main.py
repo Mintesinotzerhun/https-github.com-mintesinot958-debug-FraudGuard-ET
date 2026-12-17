@@ -96,9 +96,12 @@ from .models import (
     ProviderHealthCheck,
     APIVerificationHistory,
     BankBrand,
+    EmailVerificationToken,
 )
 from .schemas import (
     AuthResponse,
+    EmailVerificationRequest,
+    EmailVerificationResendRequest,
     CommunityReportResponse,
     CommunityReportStatusUpdate,
     CommunityReportSubmission,
@@ -135,6 +138,7 @@ from .schemas import (
     FraudModelReviewedPerformance,
     DataRetentionPolicyResponse,
     Credentials,
+    RegistrationRequest,
     ExpectedPaymentResult,
     ExpectedPaymentSubmission,
     ReceiptSubmission,
@@ -897,6 +901,14 @@ if "token_version" not in user_columns:
                 "ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"
             )
         )
+if "phone_number" not in user_columns:
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE users ADD COLUMN phone_number VARCHAR(24)"))
+if "email_verified" not in user_columns:
+    with engine.begin() as connection:
+        connection.execute(
+            text("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT TRUE")
+        )
 education_columns = {
     column["name"] for column in inspect(engine).get_columns("education_content")
 }
@@ -1175,7 +1187,7 @@ app.add_middleware(
 )
 
 
-def _password_reset_email_configured() -> bool:
+def _smtp_email_configured() -> bool:
     smtp_credentials_match = (settings.smtp_username is None) == (
         settings.smtp_password is None
     )
@@ -1187,21 +1199,12 @@ def _password_reset_email_configured() -> bool:
     )
 
 
-def _password_reset_code_hash(user_id: int, code: str) -> str:
-    message = f"password-reset:{user_id}:{code}".encode()
-    return hmac.new(settings.jwt_secret.encode(), message, hashlib.sha256).hexdigest()
-
-
-def _send_password_reset_code(email: str, code: str) -> None:
+def _send_smtp_email(email: str, subject: str, content: str) -> None:
     message = EmailMessage()
-    message["Subject"] = "Your FraudGuard password reset code"
+    message["Subject"] = subject
     message["From"] = settings.smtp_from_email
     message["To"] = email
-    message.set_content(
-        f"Your FraudGuard password reset code is {code}.\n\n"
-        "It expires in 15 minutes. If you did not request this code, "
-        "you can ignore this email."
-    )
+    message.set_content(content)
 
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
         if settings.smtp_starttls:
@@ -1209,6 +1212,89 @@ def _send_password_reset_code(email: str, code: str) -> None:
         if settings.smtp_username is not None:
             smtp.login(settings.smtp_username, settings.smtp_password)
         smtp.send_message(message)
+
+
+def _password_reset_code_hash(user_id: int, code: str) -> str:
+    message = f"password-reset:{user_id}:{code}".encode()
+    return hmac.new(settings.jwt_secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+def _email_verification_code_hash(user_id: int, code: str) -> str:
+    message = f"email-verification:{user_id}:{code}".encode()
+    return hmac.new(settings.jwt_secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+def _send_password_reset_code(email: str, code: str) -> None:
+    _send_smtp_email(
+        email,
+        "Your FraudGuard password reset code",
+        f"Your FraudGuard password reset code is {code}.\n\n"
+        "It expires in 15 minutes. If you did not request this code, "
+        "you can ignore this email.",
+    )
+
+
+def _send_email_verification_code(email: str, code: str) -> None:
+    _send_smtp_email(
+        email,
+        "Verify your FraudGuard email",
+        f"Your FraudGuard email verification code is {code}.\n\n"
+        "It expires in 15 minutes. If you did not create this account, "
+        "you can ignore this email.",
+    )
+
+
+def _issue_email_verification_code(
+    db: Session,
+    user: User,
+) -> None:
+    now = datetime.now(timezone.utc)
+    recent_minute_count = db.scalar(
+        select(func.count()).select_from(EmailVerificationToken).where(
+            EmailVerificationToken.user_id == user.id,
+            EmailVerificationToken.created_at >= now - timedelta(minutes=1),
+        )
+    )
+    recent_hour_count = db.scalar(
+        select(func.count()).select_from(EmailVerificationToken).where(
+            EmailVerificationToken.user_id == user.id,
+            EmailVerificationToken.created_at >= now - timedelta(hours=1),
+        )
+    )
+    if recent_minute_count or (recent_hour_count or 0) >= 5:
+        raise HTTPException(
+            status_code=429,
+            detail="Please wait before requesting another verification code.",
+        )
+
+    db.execute(
+        update(EmailVerificationToken)
+        .where(
+            EmailVerificationToken.user_id == user.id,
+            EmailVerificationToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+    code = f"{secrets.randbelow(100_000_000):08d}"
+    db.add(
+        EmailVerificationToken(
+            user_id=user.id,
+            token_hash=_email_verification_code_hash(user.id, code),
+            created_at=now,
+            expires_at=now + timedelta(minutes=15),
+        )
+    )
+    try:
+        db.flush()
+        _send_email_verification_code(user.email, code)
+    except (OSError, ValueError, smtplib.SMTPException) as exc:
+        db.rollback()
+        logger.exception("Could not send email verification code.")
+        raise HTTPException(
+            status_code=503,
+            detail="Could not send the verification email. Check the email settings and try again.",
+        ) from exc
+    db.commit()
 
 
 def _deliver_password_reset_code(email: str, code: str) -> None:
@@ -1230,7 +1316,7 @@ def request_password_reset(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
-    if not _password_reset_email_configured():
+    if not _smtp_email_configured():
         raise HTTPException(
             status_code=503,
             detail="Password reset email is not configured on the server.",
@@ -1555,18 +1641,125 @@ def cheki_banks() -> dict[str, Any]:
     except ChekiError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-@app.post("/auth/register", response_model=AuthResponse, status_code=201)
-def register(body: Credentials, request: Request, db: Session = Depends(get_db)) -> AuthResponse:
-    email = str(body.email).lower()
-    user = User(email=email, password_hash=hash_password(body.password), role="admin" if email in settings.admin_emails else "user")
+_EMAIL_VERIFICATION_REQUEST_MESSAGE = (
+    "If the account can be verified, a verification code has been sent."
+)
+_EMAIL_VERIFICATION_INVALID_MESSAGE = "The verification code is invalid or expired."
+
+
+@app.post("/auth/register", status_code=202)
+def register(
+    body: RegistrationRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    if not _smtp_email_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Email verification is not configured on the server.",
+        )
+
+    email = str(body.email).strip().lower()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is not None:
+        if user.email_verified or not verify_password(body.password, user.password_hash):
+            raise HTTPException(status_code=409, detail="Email taken.")
+        user.phone_number = body.phone_number
+        _issue_email_verification_code(db, user)
+        _audit(db, "auth.email_verification_resent", actor=user, request=request)
+        db.commit()
+        return {"message": _EMAIL_VERIFICATION_REQUEST_MESSAGE}
+
+    user = User(
+        email=email,
+        password_hash=hash_password(body.password),
+        phone_number=body.phone_number,
+        email_verified=False,
+        role="admin" if email in settings.admin_emails else "user",
+    )
     db.add(user)
-    try: db.commit()
-    except Exception: db.rollback(); raise HTTPException(status_code=409, detail="Email taken.")
-    db.refresh(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Email taken.") from exc
+
+    _issue_email_verification_code(db, user)
     _audit(db, "auth.register", actor=user, request=request)
     db.commit()
+    return {"message": _EMAIL_VERIFICATION_REQUEST_MESSAGE}
+
+
+@app.post("/auth/resend-verification", status_code=202)
+def resend_email_verification(
+    body: EmailVerificationResendRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    email = str(body.email).strip().lower()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None or user.email_verified:
+        return {"message": _EMAIL_VERIFICATION_REQUEST_MESSAGE}
+    if not _smtp_email_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Email verification is not configured on the server.",
+        )
+
+    _issue_email_verification_code(db, user)
+    return {"message": _EMAIL_VERIFICATION_REQUEST_MESSAGE}
+
+
+@app.post("/auth/verify-email", response_model=AuthResponse)
+def verify_email(
+    body: EmailVerificationRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    email = str(body.email).strip().lower()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None or user.email_verified:
+        raise HTTPException(status_code=400, detail=_EMAIL_VERIFICATION_INVALID_MESSAGE)
+
+    now = datetime.now(timezone.utc)
+    verification_token = db.scalar(
+        select(EmailVerificationToken)
+        .where(
+            EmailVerificationToken.user_id == user.id,
+            EmailVerificationToken.used_at.is_(None),
+            EmailVerificationToken.expires_at > now,
+            EmailVerificationToken.attempt_count < 5,
+        )
+        .order_by(EmailVerificationToken.created_at.desc())
+    )
+    if verification_token is None:
+        raise HTTPException(status_code=400, detail=_EMAIL_VERIFICATION_INVALID_MESSAGE)
+
+    expected_hash = _email_verification_code_hash(user.id, body.code)
+    if not hmac.compare_digest(verification_token.token_hash, expected_hash):
+        verification_token.attempt_count += 1
+        if verification_token.attempt_count >= 5:
+            verification_token.used_at = now
+        db.commit()
+        raise HTTPException(status_code=400, detail=_EMAIL_VERIFICATION_INVALID_MESSAGE)
+
+    user.email_verified = True
+    verification_token.used_at = now
+    db.execute(
+        update(EmailVerificationToken)
+        .where(
+            EmailVerificationToken.user_id == user.id,
+            EmailVerificationToken.id != verification_token.id,
+            EmailVerificationToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+    _audit(db, "auth.email_verified", actor=user, request=request)
+    db.commit()
     session_key = _create_user_session(db, user, request)
-    return AuthResponse(access_token=create_access_token(user, session_key), user=UserResponse.model_validate(user))
+    return AuthResponse(
+        access_token=create_access_token(user, session_key),
+        user=UserResponse.model_validate(user),
+    )
 
 @app.post("/auth/login", response_model=AuthResponse)
 def login(body: Credentials, request: Request, db: Session = Depends(get_db)) -> AuthResponse:
@@ -1576,6 +1769,19 @@ def login(body: Credentials, request: Request, db: Session = Depends(get_db)) ->
                metadata={"email": str(body.email).lower()})
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid credentials.")
+    if not user.email_verified:
+        _audit(
+            db,
+            "auth.login_unverified",
+            actor=user,
+            success=False,
+            request=request,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=403,
+            detail="Verify your email address before signing in.",
+        )
     _audit(db, "auth.login", actor=user, request=request)
     db.commit()
     session_key = _create_user_session(db, user, request)
@@ -4748,6 +4954,9 @@ def _delete_user_personal_data(
         )
     )
     db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+    db.execute(
+        delete(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)
+    )
     db.execute(delete(UserSession).where(UserSession.user_id == user.id))
     db.execute(
         delete(APIVerificationHistory).where(APIVerificationHistory.user_id == user.id)

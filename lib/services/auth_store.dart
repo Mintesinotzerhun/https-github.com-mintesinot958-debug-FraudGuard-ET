@@ -21,10 +21,21 @@ class AuthStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> register(String email, String password) async {
-    user = await _api.register(email, password);
+  Future<void> register(
+    String email,
+    String phoneNumber,
+    String password,
+  ) async {
+    await _api.register(email, phoneNumber, password);
+  }
+
+  Future<void> verifyEmail(String email, String code) async {
+    user = await _api.verifyEmail(email, code);
     notifyListeners();
   }
+
+  Future<void> resendEmailVerification(String email) =>
+      _api.resendEmailVerification(email);
 
   void logout() {
     _api.logout();

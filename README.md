@@ -54,9 +54,10 @@ locally. Starting the local backend above does not change the app's endpoint.
 
 Keep the generated `JWT_SECRET` private. The PostgreSQL database stores app records, and the mounted disk stores uploaded education media across service restarts and deploys.
 
-### Password reset email
+### Email verification and password reset
 
-Configure these environment variables on the backend to enable password resets:
+Configure these environment variables on the backend to send signup verification
+codes and password reset codes:
 
 - `SMTP_HOST`: your email provider's SMTP server.
 - `SMTP_PORT`: SMTP port (defaults to `587`).
@@ -71,9 +72,11 @@ SMTP settings (it may differ from your Brevo account email), and
 verified in Brevo for `SMTP_FROM_EMAIL`. If port 587 is blocked, Brevo supports
 port 2525 with TLS.
 
-The app sends an eight-digit, single-use code that expires after 15 minutes. Reset
-requests are rate-limited per account. If SMTP is not configured, the reset
-screen reports that the service is unavailable.
+New accounts must verify their email with an eight-digit, single-use code before
+they can sign in. The code expires after 15 minutes, and resend requests are
+rate-limited. Signup also requires a phone number, but the phone number is not
+verified by SMS. Password reset uses the same SMTP configuration. If SMTP is not
+configured, signup verification and password reset are unavailable.
 
 ### Administrator API provider management
 

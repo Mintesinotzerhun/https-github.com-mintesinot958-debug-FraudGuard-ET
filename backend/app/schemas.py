@@ -1,4 +1,5 @@
 from datetime import datetime
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -7,6 +8,27 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 class Credentials(BaseModel):
     email: EmailStr
     password: str = Field(min_length=10, max_length=128)
+
+
+class RegistrationRequest(Credentials):
+    phone_number: str = Field(min_length=7, max_length=24)
+
+    @field_validator("phone_number")
+    @classmethod
+    def normalize_phone_number(cls, value: str) -> str:
+        normalized = re.sub(r"[\s().-]", "", value.strip())
+        if not re.fullmatch(r"\+?[0-9]{7,15}", normalized):
+            raise ValueError("Enter a valid phone number.")
+        return normalized
+
+
+class EmailVerificationRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(pattern=r"^\d{8}$")
+
+
+class EmailVerificationResendRequest(BaseModel):
+    email: EmailStr
 
 
 class PasswordResetRequest(BaseModel):

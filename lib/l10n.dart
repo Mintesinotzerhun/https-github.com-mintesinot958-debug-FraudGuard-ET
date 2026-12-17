@@ -412,8 +412,22 @@ class L {
       'switch_to_dark_mode': 'Switch to dark mode',
       'switch_to_light_mode': 'Switch to light mode',
       'email_address': 'Email Address',
+      'phone_number': 'Phone number',
+      'phone_email_verification_note':
+          'We verify your email by code. The phone number is not verified by SMS.',
       'password': 'Password',
       'create_account': 'Create account',
+      'verify_your_email': 'Verify your email',
+      'verification_code_sent_to':
+          'Enter the 8-digit code sent to {email}. It expires in 15 minutes.',
+      'email_verification_code': 'Email verification code',
+      'verification_code_invalid_format':
+          'Enter the 8-digit code from your email.',
+      'verify_email': 'Verify email',
+      'resend_verification_code': 'Resend verification code',
+      'verification_code_sent':
+          'If an unverified account exists for this email, a code was sent.',
+      'use_another_email': 'Use another email',
       'welcome_back': 'Welcome Back',
       'sign_in': 'Sign in',
       'forgot_password': 'Forgot password?',
@@ -976,8 +990,20 @@ class L {
       'switch_to_dark_mode': 'ወደ ጨለማ ገጽታ ይቀይሩ',
       'switch_to_light_mode': 'ወደ ብርሃን ገጽታ ይቀይሩ',
       'email_address': 'የኢሜይል አድራሻ',
+      'phone_number': 'ስልክ ቁጥር',
+      'phone_email_verification_note':
+          'ኢሜይልዎን በኮድ እናረጋግጣለን። የስልክ ቁጥሩ በSMS አይረጋገጥም።',
       'password': 'የይለፍ ቃል',
       'create_account': 'መለያ ፍጠር',
+      'verify_your_email': 'ኢሜይልዎን ያረጋግጡ',
+      'verification_code_sent_to':
+          'ወደ {email} የተላከውን 8 አሃዝ ኮድ ያስገቡ። በ15 ደቂቃ ውስጥ ያበቃል።',
+      'email_verification_code': 'የኢሜይል ማረጋገጫ ኮድ',
+      'verification_code_invalid_format': 'ከኢሜይልዎ የተላከውን 8 አሃዝ ኮድ ያስገቡ።',
+      'verify_email': 'ኢሜይልን አረጋግጥ',
+      'resend_verification_code': 'የማረጋገጫ ኮዱን እንደገና ላክ',
+      'verification_code_sent': 'ያልተረጋገጠ መለያ ካለ ኮድ ተልኳል።',
+      'use_another_email': 'ሌላ ኢሜይል ይጠቀሙ',
       'welcome_back': 'እንኳን ደህና መጡ',
       'sign_in': 'ይግቡ',
       'forgot_password': 'የይለፍ ቃል ረሱ?',

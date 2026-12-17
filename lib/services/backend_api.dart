@@ -16,7 +16,8 @@ class BackendApi {
   BackendApi._();
   static final BackendApi instance = BackendApi._();
 
-  static const _baseUrl = 'https://fraudguard-et-1.onrender.com';
+  static const _baseUrl =
+      'https://https-github-com-mintesinot958-debug-pyhw.onrender.com';
 
   static String get baseUrl => _baseUrl;
 
@@ -93,11 +94,33 @@ class BackendApi {
     return null;
   }
 
-  Future<Map<String, dynamic>> register(String email, String password) async {
-    final data = await _request('POST', '/auth/register',
-        body: {'email': email, 'password': password});
+  Future<void> register(
+    String email,
+    String phoneNumber,
+    String password,
+  ) async {
+    await _request('POST', '/auth/register', body: {
+      'email': email,
+      'phone_number': phoneNumber,
+      'password': password,
+    });
+  }
+
+  Future<Map<String, dynamic>> verifyEmail(String email, String code) async {
+    final data = await _request('POST', '/auth/verify-email', body: {
+      'email': email,
+      'code': code,
+    });
     _token = data['access_token'] as String;
     return data['user'] as Map<String, dynamic>;
+  }
+
+  Future<void> resendEmailVerification(String email) async {
+    await _request(
+      'POST',
+      '/auth/resend-verification',
+      body: {'email': email},
+    );
   }
 
   Future<Map<String, dynamic>> login(String email, String password) async {

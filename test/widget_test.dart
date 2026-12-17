@@ -25,7 +25,10 @@ void main() {
     await BackendApi.instance.init();
 
     final preferences = await SharedPreferences.getInstance();
-    expect(BackendApi.baseUrl, 'https://fraudguard-et-1.onrender.com');
+    expect(
+      BackendApi.baseUrl,
+      'https://https-github-com-mintesinot958-debug-pyhw.onrender.com',
+    );
     expect(preferences.containsKey('api_base_url'), isFalse);
   });
 
