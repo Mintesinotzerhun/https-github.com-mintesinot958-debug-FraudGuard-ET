@@ -509,6 +509,10 @@ class L {
           'Could not read the receipt. Enter the details manually.',
       'receipt_reference_validation':
           'Enter a receipt reference or QR data, and a valid optional amount.',
+      'receipt_extraction_mobile_only':
+          'Automatic receipt scanning is available in the Android app. On web, use the Android app to extract receipt details.',
+      'receipt_provider_not_detected':
+          'Receipt data was extracted, but the bank/provider could not be identified. Select it and tap Verify.',
       'server_invalid_response': 'The server returned an invalid response.',
       'unexpected_error_retry': 'Something went wrong. Please try again.',
       'unverified': 'Unverified',
@@ -1078,6 +1082,10 @@ class L {
       'receipt_read_fail_manual': 'ደረሰኙን ማንበብ አልተቻለም። ዝርዝሩን በእጅ ያስገቡ።',
       'receipt_reference_validation':
           'የደረሰኝ ማጣቀሻ ወይም QR ውሂብ እና ትክክለኛ አማራጭ የገንዘብ መጠን ያስገቡ።',
+      'receipt_extraction_mobile_only':
+          'ራስ-ሰር የደረሰኝ ቅኝት በAndroid መተግበሪያ ላይ ይገኛል። ዝርዝሮችን ለማውጣት Android መተግበሪያውን ይጠቀሙ።',
+      'receipt_provider_not_detected':
+          'የደረሰኙ ውሂብ ተወጥቷል፣ ግን ባንኩ/አቅራቢው አልተለየም። ይምረጡና Verify ይጫኑ።',
       'server_invalid_response': 'ከአገልጋዩ የተቀበለው ምላሽ ትክክል አይደለም።',
       'unexpected_error_retry': 'ችግር ተፈጥሯል። እባክዎ እንደገና ይሞክሩ።',
       'unverified': 'አልተረጋገጠም',

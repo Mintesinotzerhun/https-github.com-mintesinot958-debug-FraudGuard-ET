@@ -1,16 +1,24 @@
 import 'dart:math';
 
 enum Verdict { verified, suspicious, likelyFake }
+
 enum RiskLevel { low, medium, high }
+
 enum Action { allow, stepUp, hold, block }
+
 enum ScamLabel { safe, suspicious, scam }
 
 class VerifyInput {
   final String provider, txId, sender, receiver;
   final double amount;
   final String? imageHash;
-  VerifyInput({required this.provider, required this.txId, required this.amount,
-      this.sender = '', this.receiver = '', this.imageHash});
+  VerifyInput(
+      {required this.provider,
+      required this.txId,
+      required this.amount,
+      this.sender = '',
+      this.receiver = '',
+      this.imageHash});
 }
 
 class VerifyResult {
@@ -24,8 +32,13 @@ class TxInput {
   final double amount;
   final int hour, accountAgeDays, txCount24h;
   final bool newRecipient, simChanged;
-  TxInput({required this.amount, required this.hour, required this.accountAgeDays,
-      required this.txCount24h, required this.newRecipient, required this.simChanged});
+  TxInput(
+      {required this.amount,
+      required this.hour,
+      required this.accountAgeDays,
+      required this.txCount24h,
+      required this.newRecipient,
+      required this.simChanged});
 }
 
 class TxResult {
@@ -61,7 +74,20 @@ class ParsedReceipt {
   final String? txId;
   final double? amount;
   final List<String> phones;
-  ParsedReceipt(this.txId, this.amount, this.phones);
+  final String? recipientName;
+  final String? accountNumber;
+  final String? payerPhone;
+  final String? qrDestination;
+
+  ParsedReceipt({
+    required this.txId,
+    required this.amount,
+    required this.phones,
+    required this.recipientName,
+    required this.accountNumber,
+    required this.payerPhone,
+    required this.qrDestination,
+  });
 }
 
 class _K {
@@ -117,7 +143,7 @@ class FraudEngine {
   }
 
   // ---------- Receipt OCR parsing ----------
-  static ParsedReceipt parseReceipt(String text) {
+  static ParsedReceipt parseReceipt(String text, {String? qrData}) {
     final normalized = _normalizeDigits(text)
         .replaceAll('\u066c', ',')
         .replaceAll('\u066b', '.');
@@ -158,10 +184,97 @@ class FraudEngine {
           : labeledAmount!.group(1)!;
       amt = double.tryParse(rawAmount.replaceAll(',', ''));
     }
+
+    final qrUri = qrData == null ? null : Uri.tryParse(qrData.trim());
+    String? queryValue(Iterable<String> names) {
+      if (qrUri == null) return null;
+      for (final entry in qrUri.queryParameters.entries) {
+        if (names.contains(entry.key.toLowerCase()) &&
+            entry.value.trim().isNotEmpty) {
+          return entry.value.trim();
+        }
+      }
+      return null;
+    }
+
+    id ??= queryValue(const {
+      'tr',
+      'ref',
+      'reference',
+      'transactionid',
+      'transaction_id',
+      'txid',
+    });
+    final qrAmount = queryValue(const {'am', 'amount', 'value'});
+    amt ??= qrAmount == null
+        ? null
+        : double.tryParse(qrAmount.replaceAll(',', '').trim());
+
+    String? labeledValue(String labels) {
+      final match = RegExp(
+        '^(?:$labels)\\s*[:#-]\\s*(.{2,80})\$',
+        caseSensitive: false,
+        multiLine: true,
+      ).firstMatch(normalized);
+      return match?.group(1)?.trim();
+    }
+
+    final recipientName = labeledValue(
+          r'RECIPIENT|RECEIVER|BENEFICIARY|PAYEE|TO|ተቀባይ',
+        ) ??
+        queryValue(const {
+          'pn',
+          'payee',
+          'recipient',
+          'receiver',
+          'beneficiary',
+          'merchant',
+          'name',
+        });
+    final labeledAccount = RegExp(
+      r'(?:ACCOUNT(?:\s*(?:NUMBER|NO\.?))?|A/C|ACCT)\s*[:#-]?\s*([A-Z0-9-]{6,32})\b',
+      caseSensitive: false,
+    ).firstMatch(up);
+    final accountNumber = labeledAccount?.group(1) ??
+        queryValue(const {
+          'account',
+          'accountnumber',
+          'account_number',
+          'acct',
+          'iban'
+        });
+
+    final labeledPayerPhone = RegExp(
+      r'(?:PAYER\s*(?:PHONE|MOBILE|NUMBER)|PHONE\s*(?:NUMBER)?)\s*[:#-]?\s*((?:\+?251|00251|0)?[79][0-9\s-]{7,16})',
+      caseSensitive: false,
+    ).firstMatch(normalized);
+    final payerPhone = labeledPayerPhone?.group(1)?.replaceAll(
+              RegExp(r'[\s-]'),
+              '',
+            ) ??
+        queryValue(const {'payerphone', 'payer_phone'});
+
     final phoneText = _normalizeDigits(text);
-    final phones =
-        RegExp(r'(?:\+251|0)[79]\d{8}').allMatches(phoneText).map((m) => m.group(0)!).toList();
-    return ParsedReceipt(id, amt, phones);
+    final phones = RegExp(r'(?:\+251|0)[79]\d{8}')
+        .allMatches(phoneText)
+        .map((m) => m.group(0)!)
+        .toList();
+    final cleanedQrData = qrData?.trim() ?? '';
+    final qrDestination = cleanedQrData.isNotEmpty
+        ? cleanedQrData
+        : RegExp(r'https?://[^\s<>"\]]+', caseSensitive: false)
+            .firstMatch(normalized)
+            ?.group(0)
+            ?.replaceAll(RegExp(r'[),.;]+$'), '');
+    return ParsedReceipt(
+      txId: id,
+      amount: amt,
+      phones: phones,
+      recipientName: recipientName,
+      accountNumber: accountNumber,
+      payerPhone: payerPhone,
+      qrDestination: qrDestination,
+    );
   }
 
   static String _normalizeDigits(String text) {
@@ -172,7 +285,7 @@ class FraudEngine {
         >= 0x06F0 && <= 0x06F9 => rune - 0x06F0,
         _ => null,
       };
-      output.write(digit == null ? String.fromCharCode(rune) : digit);
+      output.write(digit ?? String.fromCharCode(rune));
     }
     return output.toString();
   }
@@ -194,7 +307,8 @@ class FraudEngine {
       r.add('Transaction not found at provider (mock lookup).');
     } else if ((rec - v.amount).abs() > 0.01) {
       s += 45;
-      r.add('Amount differs from provider record (ETB ${rec.toStringAsFixed(2)}).');
+      r.add(
+          'Amount differs from provider record (ETB ${rec.toStringAsFixed(2)}).');
     } else {
       r.add('Provider record matches ID and amount.');
     }
@@ -209,7 +323,8 @@ class FraudEngine {
     for (final p in [v.sender, v.receiver]) {
       if (p.trim().isNotEmpty && !_phoneRe.hasMatch(p.replaceAll(' ', ''))) {
         s += 10;
-        r.add('Phone number "${maskPhone(p)}" is not a valid Ethiopian mobile number.');
+        r.add(
+            'Phone number "${maskPhone(p)}" is not a valid Ethiopian mobile number.');
       }
     }
     if (v.amount <= 0) {
@@ -220,7 +335,9 @@ class FraudEngine {
     if (v.imageHash != null) _seenImg.add(v.imageHash!);
 
     s = min(s, 100);
-    final verdict = s < 30 ? Verdict.verified : (s < 60 ? Verdict.suspicious : Verdict.likelyFake);
+    final verdict = s < 30
+        ? Verdict.verified
+        : (s < 60 ? Verdict.suspicious : Verdict.likelyFake);
     return VerifyResult(verdict, s, r);
   }
 
@@ -234,15 +351,20 @@ class FraudEngine {
     }
 
     if (t.amount >= 50000) add(25, 'High amount (>= ETB 50,000)');
-    if (t.accountAgeDays < 7 && t.amount >= 10000) add(25, 'New account with large transfer');
+    if (t.accountAgeDays < 7 && t.amount >= 10000)
+      add(25, 'New account with large transfer');
     if (t.hour < 5 || t.hour >= 23) add(10, 'Night-time activity');
     if (t.txCount24h >= 10) add(20, 'High velocity: 10+ transfers in 24h');
-    if (t.amount >= 90000 && t.amount < 100000) add(15, 'Amount just under assumed limit (structuring)');
-    if (t.simChanged && t.amount >= 5000) add(30, 'Recent SIM change + sizeable transfer (SIM-swap risk)');
-    if (t.newRecipient && t.amount >= 20000) add(10, 'Large transfer to new recipient');
+    if (t.amount >= 90000 && t.amount < 100000)
+      add(15, 'Amount just under assumed limit (structuring)');
+    if (t.simChanged && t.amount >= 5000)
+      add(30, 'Recent SIM change + sizeable transfer (SIM-swap risk)');
+    if (t.newRecipient && t.amount >= 20000)
+      add(10, 'Large transfer to new recipient');
 
     s = min(s, 100);
-    final level = s < 30 ? RiskLevel.low : (s < 60 ? RiskLevel.medium : RiskLevel.high);
+    final level =
+        s < 30 ? RiskLevel.low : (s < 60 ? RiskLevel.medium : RiskLevel.high);
     final action = s < 30
         ? Action.allow
         : s < 60
@@ -310,7 +432,9 @@ class FraudEngine {
       why.add('Contains a link');
     }
     s = min(s, 100);
-    final label = s < 25 ? ScamLabel.safe : (s < 55 ? ScamLabel.suspicious : ScamLabel.scam);
+    final label = s < 25
+        ? ScamLabel.safe
+        : (s < 55 ? ScamLabel.suspicious : ScamLabel.scam);
     return ScamResult(s, label, why.toList());
   }
 

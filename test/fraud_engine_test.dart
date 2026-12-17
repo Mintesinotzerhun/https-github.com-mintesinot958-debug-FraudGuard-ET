@@ -75,6 +75,33 @@ void main() {
       expect(parsed.amount, 1500.50);
       expect(parsed.phones, ['+251911234567']);
     });
+
+    test('extracts recipient and account from labeled receipt lines', () {
+      final parsed = FraudEngine.parseReceipt(
+        'Transaction ID: FT24100ABCDE\n'
+        'Amount: ETB 1,250.50\n'
+        'Recipient: Aster Bekele\n'
+        'Account Number: 100012345678\n'
+        'Payer Phone: +251911234567',
+      );
+
+      expect(parsed.txId, 'FT24100ABCDE');
+      expect(parsed.amount, 1250.50);
+      expect(parsed.recipientName, 'Aster Bekele');
+      expect(parsed.accountNumber, '100012345678');
+      expect(parsed.payerPhone, '+251911234567');
+    });
+
+    test('extracts payment details from a QR payment URI', () {
+      const qr =
+          'upi://pay?pa=merchant%40bank&pn=Verified%20Shop&am=25.50&tr=REF12345678';
+      final parsed = FraudEngine.parseReceipt('', qrData: qr);
+
+      expect(parsed.txId, 'REF12345678');
+      expect(parsed.amount, 25.50);
+      expect(parsed.recipientName, 'Verified Shop');
+      expect(parsed.qrDestination, qr);
+    });
   });
 
   group('phone masking', () {

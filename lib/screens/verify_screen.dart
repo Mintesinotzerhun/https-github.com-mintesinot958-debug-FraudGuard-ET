@@ -149,23 +149,30 @@ class _VerifyScreenState extends State<VerifyScreen> {
     if (result == null) return;
 
     setState(() {
+      busy = true;
+      tx.clear();
+      amt.clear();
+      accountNumber.clear();
+      phoneNumber.clear();
+      expectedRecipient.clear();
+      qrData.clear();
       _selectedMerchantSlug = null;
       res = null;
-      final qrDataValue = result['qrData']?.toString();
-      final txId = result['txId']?.toString();
-      final amount = result['amount'];
-      if (qrDataValue != null && qrDataValue.isNotEmpty) {
-        qrData.text = qrDataValue;
-      }
-      if (txId != null && txId.isNotEmpty) {
-        tx.text = txId;
-      } else if (qrDataValue != null && qrDataValue.isNotEmpty) {
-        tx.text = qrDataValue;
-      }
-      if (amount != null) {
-        amt.text = amount.toString();
-      }
     });
+    var shouldAutoVerify = false;
+    try {
+      shouldAutoVerify = await _applyReceiptScan(
+        result['recognizedText']?.toString() ?? '',
+        result['qrData']?.toString(),
+      );
+    } on ApiException catch (error) {
+      _snack(error.message);
+    } catch (_) {
+      _snack(L.t('receipt_read_fail_manual'));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+    if (shouldAutoVerify && mounted) await _check();
   }
 
   Future<void> _pick(ImageSource source) async {
@@ -174,51 +181,158 @@ class _VerifyScreenState extends State<VerifyScreen> {
     if (f == null) return;
     setState(() {
       evidence = f;
+      evidencePreview = null;
+      tx.clear();
+      amt.clear();
+      accountNumber.clear();
+      phoneNumber.clear();
+      expectedRecipient.clear();
+      qrData.clear();
+      _selectedMerchantSlug = null;
+      res = null;
       busy = true;
     });
+    var shouldAutoVerify = false;
     try {
       evidencePreview = await f.readAsBytes();
       if (mounted) setState(() {});
       if (kIsWeb) {
-        _snack(L.t('camera_evidence_ready'));
+        _snack(L.t('receipt_extraction_mobile_only'));
         return;
       }
       final inputImage = InputImage.fromFilePath(f.path);
 
-      // 1. Scan for Barcodes / QR Codes
+      // Read the QR payload as well as labeled fields printed on the receipt.
       final barcodeScanner = BarcodeScanner();
       final barcodes = await barcodeScanner.processImage(inputImage);
       await barcodeScanner.close();
 
-      // 2. Scan for Text (OCR)
       final textRecognizer =
           TextRecognizer(script: TextRecognitionScript.latin);
       final recognizedText = await textRecognizer.processImage(inputImage);
       await textRecognizer.close();
 
-      final p = FraudEngine.parseReceipt(recognizedText.text);
-
-      setState(() {
-        if (barcodes.isNotEmpty) {
-          qrData.text =
-              barcodes.first.displayValue ?? barcodes.first.rawValue ?? '';
-          _selectedMerchantSlug = null;
-          res = null;
-          // If QR contains a link or ID, also put it in the TX field for convenience
-          if (tx.text.isEmpty) tx.text = qrData.text;
+      String? qrPayload;
+      for (final barcode in barcodes) {
+        final displayValue = barcode.displayValue?.trim() ?? '';
+        final rawValue = barcode.rawValue?.trim() ?? '';
+        final value = displayValue.isNotEmpty ? displayValue : rawValue;
+        if (value.isNotEmpty) {
+          qrPayload = value;
+          break;
         }
-        if (p.txId != null) tx.text = p.txId!;
-        if (p.amount != null) amt.text = p.amount!.toString();
-      });
-
-      if (barcodes.isEmpty && p.txId == null) {
-        _snack(L.t('no_qr_receipt_id'));
       }
+      shouldAutoVerify =
+          await _applyReceiptScan(recognizedText.text, qrPayload);
     } catch (e) {
       _snack(L.t('receipt_read_fail_manual'));
     } finally {
       if (mounted) setState(() => busy = false);
     }
+    if (shouldAutoVerify && mounted) await _check();
+  }
+
+  Future<bool> _applyReceiptScan(
+    String recognizedText,
+    String? qrPayload,
+  ) async {
+    final parsed = FraudEngine.parseReceipt(
+      recognizedText,
+      qrData: qrPayload,
+    );
+    final destination = qrPayload ?? parsed.qrDestination;
+    final detectedBank = await _detectReceiptBank(
+      '$recognizedText\n${destination ?? ''}',
+    );
+    String? merchantSlug;
+    if (destination != null) {
+      try {
+        merchantSlug = await _merchantForDestination(destination);
+      } on ApiException catch (error) {
+        _snack(error.message);
+      }
+    }
+
+    if (!mounted) return false;
+    setState(() {
+      tx.text = parsed.txId ?? '';
+      amt.text =
+          parsed.amount != null && parsed.amount!.isFinite && parsed.amount! > 0
+              ? parsed.amount.toString()
+              : '';
+      expectedRecipient.text = parsed.recipientName ?? '';
+      accountNumber.text = parsed.accountNumber ?? '';
+      phoneNumber.text = parsed.payerPhone ?? '';
+      qrData.text = destination ?? '';
+      if (detectedBank != null) bank = detectedBank;
+      _selectedMerchantSlug = merchantSlug;
+      res = null;
+    });
+
+    final hasIdentifier = (parsed.txId?.isNotEmpty ?? false) ||
+        (destination?.isNotEmpty ?? false);
+    if (!hasIdentifier) {
+      _snack(L.t('no_qr_receipt_id'));
+      return false;
+    }
+    if (detectedBank == null) {
+      _snack(L.t('receipt_provider_not_detected'));
+      return false;
+    }
+    return true;
+  }
+
+  Future<String?> _detectReceiptBank(String receiptText) async {
+    final choices = await _banksFuture;
+    final normalizedText =
+        receiptText.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    final paddedText = ' $normalizedText ';
+    final scores = <String, int>{};
+    for (final choice in choices) {
+      final id = choice['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      for (final label in [id, choice['name']?.toString() ?? '']) {
+        final normalizedLabel =
+            label.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+        if (normalizedLabel.isEmpty) continue;
+        if (paddedText.contains(' $normalizedLabel ')) {
+          final score = normalizedLabel.replaceAll(' ', '').length;
+          if (score > (scores[id] ?? 0)) scores[id] = score;
+        }
+      }
+    }
+    if (scores.isEmpty) return null;
+    final highestScore = scores.values.reduce((a, b) => a > b ? a : b);
+    final bestMatches =
+        scores.entries.where((entry) => entry.value == highestScore).toList();
+    return bestMatches.length == 1 ? bestMatches.single.key : null;
+  }
+
+  Future<String?> _merchantForDestination(String destination) async {
+    String? hostFor(String value) {
+      final candidate = Uri.tryParse(
+        value.contains('://') ? value : 'https://$value',
+      );
+      final host = candidate?.host.toLowerCase().replaceFirst(
+            RegExp(r'^www\.'),
+            '',
+          );
+      return host == null || host.isEmpty ? null : host;
+    }
+
+    final destinationHost = hostFor(destination);
+    if (destinationHost == null) return null;
+    final merchants = await _verifiedMerchantsFuture;
+    final matches = merchants.where((merchant) {
+      final expected = merchant['verified_destination']?.toString();
+      final expectedHost = expected == null ? null : hostFor(expected);
+      return expectedHost != null &&
+          (destinationHost == expectedHost ||
+              destinationHost.endsWith('.$expectedHost'));
+    }).toList();
+    return matches.length == 1
+        ? matches.single['merchant_slug']?.toString()
+        : null;
   }
 
   void _showPickerOptions() {
@@ -257,7 +371,8 @@ class _VerifyScreenState extends State<VerifyScreen> {
     final amountText = amt.text.trim().replaceAll(',', '');
     final amount = amountText.isEmpty ? null : double.tryParse(amountText);
     if ((tx.text.trim().isEmpty && qrData.text.trim().isEmpty) ||
-        (amountText.isNotEmpty && (amount == null || amount <= 0))) {
+        (amountText.isNotEmpty &&
+            (amount == null || !amount.isFinite || amount <= 0))) {
       _snack(L.t('receipt_reference_validation'));
       return;
     }
@@ -1082,34 +1197,36 @@ class _LiveCameraScannerState extends State<LiveCameraScanner> {
       }
 
       final barcodes = await _barcodeScanner.processImage(inputImage);
-      if (barcodes.isNotEmpty) {
-        final value =
-            barcodes.first.displayValue ?? barcodes.first.rawValue ?? '';
+      String? qrPayload;
+      for (final barcode in barcodes) {
+        final displayValue = barcode.displayValue?.trim() ?? '';
+        final rawValue = barcode.rawValue?.trim() ?? '';
+        final value = displayValue.isNotEmpty ? displayValue : rawValue;
         if (value.isNotEmpty) {
-          await _controller?.stopImageStream();
-          if (mounted) {
-            Navigator.of(context).pop({
-              'qrData': value,
-              'txId': value,
-              'amount': null,
-            });
-          }
-          return;
+          qrPayload = value;
+          break;
         }
       }
 
       final now = DateTime.now();
-      if (now.difference(_lastOcrAt).inMilliseconds < 800) return;
+      if (qrPayload == null &&
+          now.difference(_lastOcrAt).inMilliseconds < 800) {
+        return;
+      }
       _lastOcrAt = now;
       final recognized = await _textRecognizer.processImage(inputImage);
       final parsed = FraudEngine.parseReceipt(recognized.text);
-      if (parsed.txId != null || parsed.amount != null) {
+      if (qrPayload != null ||
+          parsed.txId != null ||
+          parsed.amount != null ||
+          parsed.recipientName != null ||
+          parsed.accountNumber != null ||
+          parsed.qrDestination != null) {
         await _controller?.stopImageStream();
         if (mounted) {
           Navigator.of(context).pop({
-            'qrData': '',
-            'txId': parsed.txId,
-            'amount': parsed.amount,
+            'qrData': qrPayload ?? '',
+            'recognizedText': recognized.text,
           });
         }
       }
