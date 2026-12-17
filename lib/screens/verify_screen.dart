@@ -177,7 +177,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
 
   Future<void> _pick(ImageSource source) async {
     final f = await ImagePicker()
-        .pickImage(source: source, imageQuality: 60, maxWidth: 1280);
+        .pickImage(source: source, imageQuality: 90, maxWidth: 2400);
     if (f == null) return;
     setState(() {
       evidence = f;

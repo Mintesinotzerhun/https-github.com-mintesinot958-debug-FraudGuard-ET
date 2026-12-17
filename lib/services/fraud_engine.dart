@@ -150,8 +150,11 @@ class FraudEngine {
     final up = normalized.toUpperCase();
     String? id;
     final labeledId = RegExp(
-      r'(?:TRANSACTION(?:\s+ID|\s+REFERENCE)?|REFERENCE(?:\s+NUMBER)?|'
-      r'ማጣቀሻ(?:\s*ቁጥር)?|ግብይት\s*መለያ)\s*[:#-]?\s*([A-Z0-9-]{8,24})',
+      r'(?:TRANSACTION(?:\s*(?:ID|REFERENCE(?:\s*(?:NO\.?|NUMBER))?|NO\.?|NUMBER))?|'
+      r'TXN(?:\s*(?:ID|NO\.?|NUMBER|REF))?|'
+      r'REF(?:ERENCE)?\.?(?:\s*(?:NO\.?|NUMBER|ID))?|'
+      r'RECEIPT(?:\s*(?:ID|NO\.?|NUMBER))?|'
+      r'ማጣቀሻ(?:\s*ቁጥር)?|ግብይት\s*መለያ)\s*[:#-]?\s*([A-Z0-9-]{6,32})',
       caseSensitive: false,
     ).firstMatch(up);
     if (labeledId != null) {

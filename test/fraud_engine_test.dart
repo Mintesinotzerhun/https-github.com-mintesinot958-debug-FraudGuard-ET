@@ -66,6 +66,15 @@ void main() {
       expect(p.phones, ['0911234567']);
     });
 
+    test('extracts short numeric references with common receipt labels', () {
+      final parsed = FraudEngine.parseReceipt(
+        'REF. NO.: 123456\nAmount: ETB 250.00',
+      );
+
+      expect(parsed.txId, '123456');
+      expect(parsed.amount, 250.0);
+    });
+
     test('extracts receipt fields with Amharic labels and Arabic digits', () {
       final parsed = FraudEngine.parseReceipt(
         'የማጣቀሻ ቁጥር: AB123456789 ጠቅላላ መጠን ١٬٥٠٠٫٥٠ ብር '
