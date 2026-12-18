@@ -396,16 +396,32 @@ class FraudEngine {
     'wrong number': _K(25, 'Wrong-transfer reversal scam'),
     'by mistake': _K(20, 'Wrong-transfer reversal scam'),
     'bit.ly': _K(20, 'Shortened link'),
+    'tinyurl.com': _K(20, 'Shortened link'),
+    't.co': _K(20, 'Shortened link'),
+    'cutt.ly': _K(20, 'Shortened link'),
     // Amharic
     'አሸንፈዋል': _K(25, 'Prize / lottery bait'),
+    'አሸናፊ ነዎት': _K(25, 'Prize / lottery bait'),
+    'እጣ ደርሶዎታል': _K(25, 'Prize / lottery bait'),
+    'ተሸልመዋል': _K(25, 'Prize / lottery bait'),
     'ሽልማት': _K(20, 'Prize / lottery bait'),
     'ሎተሪ': _K(25, 'Prize / lottery bait'),
     'አካውንትዎ ታግዷል': _K(30, 'Threatens account suspension'),
+    'መለያዎ ታግዷል': _K(30, 'Threatens account suspension'),
+    'አካውንትዎ ይታገዳል': _K(30, 'Threatens account suspension'),
+    'መለያዎን ያረጋግጡ': _K(30, 'Asks you to verify your account'),
     'ፒን': _K(30, 'Asks for OTP / PIN / password'),
     'ኦቲፒ': _K(30, 'Asks for OTP / PIN / password'),
     'የይለፍ ቃል': _K(30, 'Asks for OTP / PIN / password'),
+    'የማረጋገጫ ኮድ': _K(30, 'Asks for OTP / PIN / password'),
+    'ኮዱን ይላኩ': _K(30, 'Asks for OTP / PIN / password'),
+    'ኮድዎን ያስገቡ': _K(30, 'Asks for OTP / PIN / password'),
     'በአስቸኳይ': _K(15, 'Creates false urgency'),
+    'አሁኑኑ': _K(15, 'Creates false urgency'),
+    'ወዲያውኑ': _K(15, 'Creates false urgency'),
     'ገንዘብ መልሱ': _K(30, 'Wrong-transfer reversal scam'),
+    'ገንዘቡን ይመልሱ': _K(30, 'Wrong-transfer reversal scam'),
+    'ብሩን ይመልሱ': _K(30, 'Wrong-transfer reversal scam'),
     'በስህተት': _K(20, 'Wrong-transfer reversal scam'),
     // Afan Oromo
     'injifatteetta': _K(25, 'Prize / lottery bait'),
@@ -420,8 +436,13 @@ class FraudEngine {
     'ሚስጥራዊ ቁጽሪ': _K(30, 'Asks for OTP / PIN / password'),
   };
 
+  static String _normalizeMessage(String text) => text.toLowerCase().replaceAll(
+        RegExp(r'[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]'),
+        '',
+      );
+
   static ScamResult checkMessage(String text) {
-    final low = text.toLowerCase();
+    final low = _normalizeMessage(text);
     int s = 0;
     final why = <String>{};
     _kw.forEach((k, v) {
@@ -442,9 +463,9 @@ class FraudEngine {
   }
 
   static PaymentSmsAnalysis analyzePaymentSms(String text) {
-    final normalized = text.toLowerCase();
+    final normalized = _normalizeMessage(text);
     final isPaymentRelated = RegExp(
-      r'\b(payment|paid|transfer|transaction|credited|credit|debited|debit|deposit|withdrawal|balance|telebirr|cbe|mpesa|m-pesa|awash|dashen|abyssinia|coop|etb|birr)\b|ብር|ገንዘብ|ተቀብለዋል',
+      r'\b(payment|paid|transfer|transaction|credited|credit|debited|debit|deposit|withdrawal|balance|telebirr|cbe|mpesa|m-pesa|awash|dashen|abyssinia|coop|etb|birr)\b|ብር|ገንዘብ|ተቀብለዋል|ተልኳል|ተልኮልዎታል|ክፍያ',
       caseSensitive: false,
     ).hasMatch(normalized);
     if (!isPaymentRelated) {
@@ -460,11 +481,11 @@ class FraudEngine {
     var score = result.score;
     final reasons = <String>[...result.reasons];
     final claimsPayment = RegExp(
-      r'\b(received|credited|paid|payment successful|sent you|transferred to)\b|ተቀብለዋል',
+      r'\b(received|credited|paid|payment successful|sent you|transferred to)\b|ተቀብለዋል|ተልኳል|ተልኮልዎታል',
       caseSensitive: false,
     ).hasMatch(normalized);
     final asksForReturn = RegExp(
-      r'\b(send|pay|transfer|return|refund)\b.{0,30}\b(back|again|refund|money)\b|\bwrong (transfer|payment)\b',
+      r'\b(send|pay|transfer|return|refund)\b.{0,30}\b(back|again|refund|money)\b|\bwrong (transfer|payment)\b|(?:ገንዘብ|ገንዘቡ|ብር|ብሩ).{0,20}(?:መልሱ|ይመልሱ|ይመልስ)|(?:መልሱ|ይመልሱ|ይመልስ).{0,20}(?:ገንዘብ|ገንዘቡ|ብር|ብሩ)',
       caseSensitive: false,
     ).hasMatch(normalized);
     if (claimsPayment && asksForReturn && score < 55) {

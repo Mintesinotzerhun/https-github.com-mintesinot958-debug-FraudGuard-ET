@@ -334,10 +334,6 @@ class _AuthScreenState extends State<AuthScreen> {
                     onPressed: _busy ? null : _openPasswordReset,
                     child: Text(L.t('forgot_password')),
                   ),
-                  TextButton(
-                    onPressed: _busy ? null : _resendVerificationCode,
-                    child: Text(L.t('resend_verification_code')),
-                  ),
                 ],
                 OutlinedButton.icon(
                   onPressed: () => Navigator.of(context).push(

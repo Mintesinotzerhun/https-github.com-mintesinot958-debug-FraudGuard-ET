@@ -50,6 +50,42 @@ void main() {
       expect(r.label, ScamLabel.scam);
     });
 
+    test('Amharic prize and OTP bait is caught despite invisible characters',
+        () {
+      final result = FraudEngine.checkMessage('እጣ ደርሶዎታል፤ ኦ\u200Bቲፒ ይላኩ');
+
+      expect(result.label, ScamLabel.scam);
+      expect(result.reasons, contains('Prize / lottery bait'));
+      expect(result.reasons, contains('Asks for OTP / PIN / password'));
+    });
+
+    test('Amharic payment-return claim is flagged as a scam', () {
+      final result = FraudEngine.analyzePaymentSms(
+        'ብር ተልኳል፤ በስህተት ተልኳል ገንዘቡን ይመልሱ',
+      );
+
+      expect(result.isPaymentRelated, isTrue);
+      expect(result.label, ScamLabel.scam);
+      expect(
+        result.reasons,
+        contains('Requests money back after claiming a payment was sent.'),
+      );
+    });
+
+    test('ordinary Amharic payment notice is not treated as a return scam', () {
+      final result = FraudEngine.analyzePaymentSms(
+        'ብር ተልኳል፤ ስለግብይትዎ እናመሰግናለን',
+      );
+
+      expect(result.isPaymentRelated, isTrue);
+      expect(result.label, ScamLabel.safe);
+      expect(
+        result.reasons,
+        isNot(
+            contains('Requests money back after claiming a payment was sent.')),
+      );
+    });
+
     test('ordinary message is safe', () {
       final r = FraudEngine.checkMessage('See you at lunch tomorrow');
       expect(r.label, ScamLabel.safe);

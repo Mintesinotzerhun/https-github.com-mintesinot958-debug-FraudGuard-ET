@@ -78,6 +78,7 @@ void main() {
     expect(find.text(L.t('welcome_back')), findsOneWidget);
     expect(find.textContaining(L.t('new_to_fraudguard')), findsOneWidget);
     expect(find.text(L.t('offline_safety_mode')), findsOneWidget);
+    expect(find.text(L.t('resend_verification_code')), findsNothing);
   });
 
   testWidgets('onboarding language can change before signup', (tester) async {
