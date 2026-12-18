@@ -124,6 +124,7 @@ class ReceiptSubmission(BaseModel):
     bank: str | None = Field(default=None, min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")
     reference: str | None = Field(default=None, max_length=2048)
     amount: float | None = None
+    scanned_amount: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     account_number: str | None = Field(default=None, max_length=64)
     phone_number: str | None = Field(default=None, max_length=32)
     expected_recipient: str | None = Field(default=None, max_length=200)

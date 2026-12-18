@@ -26,6 +26,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
   final expectedRecipient = TextEditingController();
   final qrData = TextEditingController();
   bool busy = false;
+  double? scannedAmount;
   XFile? evidence;
   Uint8List? evidencePreview;
   Map<String, dynamic>? res;
@@ -143,6 +144,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
       busy = true;
       tx.clear();
       amt.clear();
+      scannedAmount = null;
       accountNumber.clear();
       phoneNumber.clear();
       expectedRecipient.clear();
@@ -174,6 +176,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
       evidencePreview = null;
       tx.clear();
       amt.clear();
+      scannedAmount = null;
       accountNumber.clear();
       phoneNumber.clear();
       expectedRecipient.clear();
@@ -240,12 +243,14 @@ class _VerifyScreenState extends State<VerifyScreen> {
       '$recognizedText\n${destination ?? ''}',
     );
     if (!mounted) return false;
+    final parsedAmount =
+        parsed.amount != null && parsed.amount!.isFinite && parsed.amount! > 0
+            ? parsed.amount
+            : null;
     setState(() {
       tx.text = parsed.txId ?? '';
-      amt.text =
-          parsed.amount != null && parsed.amount!.isFinite && parsed.amount! > 0
-              ? parsed.amount.toString()
-              : '';
+      scannedAmount = parsedAmount;
+      amt.text = parsedAmount?.toString() ?? '';
       expectedRecipient.text = parsed.recipientName ?? '';
       accountNumber.text = parsed.accountNumber ?? '';
       phoneNumber.text = parsed.payerPhone ?? '';
@@ -253,6 +258,10 @@ class _VerifyScreenState extends State<VerifyScreen> {
       if (detectedBank != null) bank = detectedBank;
       res = null;
     });
+
+    final confirmedAmount = await _promptForReceiptAmount(amt.text);
+    if (!mounted || confirmedAmount == null) return false;
+    setState(() => amt.text = confirmedAmount.toString());
 
     final hasIdentifier = (parsed.txId?.isNotEmpty ?? false) ||
         (destination?.isNotEmpty ?? false);
@@ -265,6 +274,70 @@ class _VerifyScreenState extends State<VerifyScreen> {
       return false;
     }
     return true;
+  }
+
+  Future<double?> _promptForReceiptAmount(String detectedAmount) async {
+    final controller = TextEditingController(text: detectedAmount);
+    String? errorText;
+
+    try {
+      return await showDialog<double>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: Text(L.t('confirm_receipt_amount')),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(L.t('receipt_amount_prompt')),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: L.t('amount'),
+                    prefixText: 'ETB ',
+                    errorText: errorText,
+                  ),
+                  onChanged: (_) {
+                    if (errorText != null) {
+                      setDialogState(() => errorText = null);
+                    }
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: Text(L.t('cancel')),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final amount = double.tryParse(
+                    controller.text.trim().replaceAll(',', ''),
+                  );
+                  if (amount == null || !amount.isFinite || amount <= 0) {
+                    setDialogState(
+                      () => errorText = L.t('valid_receipt_amount'),
+                    );
+                    return;
+                  }
+                  Navigator.pop(dialogContext, amount);
+                },
+                child: Text(L.t('confirm_amount')),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 
   Future<String?> _detectReceiptBank(String receiptText) async {
@@ -350,6 +423,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
         expectedRecipient: expectedRecipient.text.trim().isEmpty
             ? null
             : expectedRecipient.text.trim(),
+        scannedAmount: scannedAmount,
         qrData: qrData.text.trim(),
         evidenceUrl: evidenceUrl,
       );

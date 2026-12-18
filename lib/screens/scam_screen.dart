@@ -9,7 +9,11 @@ import 'sms_monitor_screen.dart';
 import '../widgets/result_card.dart';
 
 class ScamScreen extends StatefulWidget {
-  const ScamScreen({super.key});
+  const ScamScreen({super.key}) : assistantOnly = false;
+  const ScamScreen.assistant({super.key}) : assistantOnly = true;
+
+  final bool assistantOnly;
+
   @override
   State<ScamScreen> createState() => _ScamScreenState();
 }
@@ -23,7 +27,7 @@ class _ScamScreenState extends State<ScamScreen> {
   String? aiResponse;
   bool _busy = false;
   bool _listening = false;
-  bool _isChatMode = true;
+  bool get _isChatMode => widget.assistantOnly;
 
   String _scamLabel(ScamLabel label) => switch (label) {
         ScamLabel.safe => L.t('safe'),
@@ -131,25 +135,10 @@ class _ScamScreenState extends State<ScamScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                _isChatMode
-                    ? L.t('ai_voice_assistant')
-                    : L.t('message_analyzer'),
-                style: theme.textTheme.headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.bold),
-              ),
-              Switch(
-                activeThumbColor: theme.colorScheme.primary,
-                value: _isChatMode,
-                onChanged: (v) => setState(() {
-                  _isChatMode = v;
-                  _clear();
-                }),
-              ),
-            ],
+          Text(
+            _isChatMode ? L.t('ai_voice_assistant') : L.t('message_analyzer'),
+            style: theme.textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
           if (!kIsWeb &&
               Theme.of(context).platform == TargetPlatform.android) ...[

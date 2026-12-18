@@ -1851,6 +1851,41 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(any("Amount mismatch" in item for item in result["reasons"]))
 
     @patch("app.main.verify_with_cheki")
+    def test_scanned_amount_difference_is_flagged_when_provider_returns_no_amount(
+        self, verify
+    ) -> None:
+        from app.cheki import ChekiResult
+
+        verify.return_value = ChekiResult(
+            verified=False,
+            decoded_only=False,
+            parsed=False,
+            amount=None,
+            details={"verification_status": "connection_error"},
+            reasons=["The CBE receipt service is unavailable."],
+            response_status=502,
+        )
+        token = self.register("scanned-amount-mismatch@example.com")
+        response = self.client.post(
+            "/transactions/verify",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "bank": "cbe",
+                "reference": "SCANNED-AMOUNT-123",
+                "amount": 500,
+                "scanned_amount": 450,
+            },
+        )
+
+        self.assertEqual(response.status_code, 201, response.text)
+        result = response.json()
+        self.assertEqual(result["verification_status"], "unverified")
+        findings = result["verification_details"]["triggered_rules"]
+        mismatch = next(rule for rule in findings if rule["rule_id"] == "R23")
+        self.assertEqual(mismatch["severity"], "medium")
+        self.assertIn("does not prove manipulation", mismatch["explanation"])
+
+    @patch("app.main.verify_with_cheki")
     def test_boa_decoded_only_is_not_verified(self, verify) -> None:
         from app.cheki import ChekiResult
 

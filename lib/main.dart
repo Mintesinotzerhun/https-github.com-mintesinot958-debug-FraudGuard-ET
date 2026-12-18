@@ -4,7 +4,6 @@ import 'l10n.dart';
 import 'screens/auth_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/scam_screen.dart';
-import 'screens/score_screen.dart';
 import 'screens/verify_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/education_screen.dart';
@@ -139,7 +138,7 @@ class _MainScreenState extends State<MainScreen> {
         final pages = <Widget>[
           VerifyScreen(),
           ScamScreen(),
-          ScoreScreen(),
+          ScamScreen.assistant(),
           EducationScreen(),
           DashboardScreen(key: _dashboardKey),
           CommunityReportsScreen(),
@@ -204,8 +203,8 @@ class _MainScreenState extends State<MainScreen> {
                   icon: const Icon(Icons.chat_bubble_outline),
                   label: L.t('nav_scam')),
               NavigationDestination(
-                  icon: const Icon(Icons.account_balance_wallet_outlined),
-                  label: L.t('score')),
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: L.t('ai_assistance')),
               NavigationDestination(
                   icon: const Icon(Icons.school_outlined), label: L.t('learn')),
               NavigationDestination(

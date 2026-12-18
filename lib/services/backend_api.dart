@@ -153,6 +153,7 @@ class BackendApi {
       String? accountNumber,
       String? phoneNumber,
       String? expectedRecipient,
+      double? scannedAmount,
       String? qrData,
       String? evidenceUrl}) async {
     return await _request('POST', '/transactions/verify', body: {
@@ -162,6 +163,7 @@ class BackendApi {
       if (accountNumber != null) 'account_number': accountNumber,
       if (phoneNumber != null) 'phone_number': phoneNumber,
       if (expectedRecipient != null) 'expected_recipient': expectedRecipient,
+      if (scannedAmount != null) 'scanned_amount': scannedAmount,
       if (qrData != null) 'qr_data': qrData,
       if (evidenceUrl != null) 'evidence_url': evidenceUrl,
     }) as Map<String, dynamic>;

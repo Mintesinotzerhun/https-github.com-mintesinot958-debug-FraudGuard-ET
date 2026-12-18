@@ -515,7 +515,8 @@ def qr_destination_rules(*, qr_data: str | None, expected_destination: str | Non
 
 def receipt_rules(*, image_hash: str | None, duplicate_hash: bool,
                   entered_amount: float | None, actual_amount: float,
-                  required_missing: list[str]) -> list[Finding]:
+                  required_missing: list[str], scanned_amount: float | None = None,
+                  provider_amount_available: bool = False) -> list[Finding]:
     found: list[Finding] = []
     if image_hash and duplicate_hash:
         found.append(_finding("R15", "Duplicate Receipt", "high",
@@ -523,6 +524,19 @@ def receipt_rules(*, image_hash: str | None, duplicate_hash: bool,
     if entered_amount is not None and abs(entered_amount - actual_amount) > 0.01:
         found.append(_finding("R16", "Receipt Amount Mismatch", "high",
                               f"Receipt amount {entered_amount:.2f} differs from transaction amount {actual_amount:.2f}."))
+    if (
+        not provider_amount_available
+        and scanned_amount is not None
+        and entered_amount is not None
+        and abs(scanned_amount - entered_amount) > 0.01
+    ):
+        found.append(_finding(
+            "R23",
+            "Scanned Amount Difference",
+            "medium",
+            f"OCR read ETB {scanned_amount:.2f}, but ETB {entered_amount:.2f} was confirmed. "
+            "OCR can be inaccurate; review the receipt manually. This difference alone does not prove manipulation.",
+        ))
     if required_missing:
         found.append(_finding("R17", "Invalid Receipt Information", "medium",
                               "Receipt is missing required valid field(s): " + ", ".join(required_missing) + "."))

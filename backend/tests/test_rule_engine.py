@@ -49,6 +49,29 @@ class RuleEngineTests(unittest.TestCase):
                                  required_missing=["transaction reference"])
         self.assertEqual(self.ids(findings), {"R15", "R16", "R17"})
 
+    def test_scanned_amount_difference_is_only_a_review_signal_without_provider_amount(self):
+        findings = receipt_rules(
+            image_hash=None,
+            duplicate_hash=False,
+            entered_amount=500,
+            actual_amount=500,
+            required_missing=[],
+            scanned_amount=450,
+        )
+        self.assertEqual(self.ids(findings), {"R23"})
+        self.assertIn("does not prove manipulation", findings[0].explanation)
+
+        provider_amount_returned = receipt_rules(
+            image_hash=None,
+            duplicate_hash=False,
+            entered_amount=500,
+            actual_amount=500,
+            required_missing=[],
+            scanned_amount=450,
+            provider_amount_available=True,
+        )
+        self.assertEqual(provider_amount_returned, [])
+
     def test_qr_destination_rules(self):
         self.assertEqual(
             qr_destination_rules(qr_data="https://pay.example.com/merchant",

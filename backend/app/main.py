@@ -3936,7 +3936,9 @@ def verify_receipt(body: ReceiptSubmission, db: Session = Depends(get_db), user:
         } for t in recent))
     findings += receipt_rules(image_hash=image_hash, duplicate_hash=duplicate_hash,
         entered_amount=body.amount, actual_amount=amount,
-        required_missing=(["provider"] if not body.bank else []) + (["transaction reference or QR data"] if not has_receipt_identifier else []) + (["valid transaction amount"] if amount <= 0 else []))
+        required_missing=(["provider"] if not body.bank else []) + (["transaction reference or QR data"] if not has_receipt_identifier else []) + (["valid transaction amount"] if amount <= 0 else []),
+        scanned_amount=body.scanned_amount,
+        provider_amount_available=result.amount is not None)
     qr_findings = qr_destination_rules(qr_data=body.qr_data)
     findings += qr_findings
     findings += recipient_findings

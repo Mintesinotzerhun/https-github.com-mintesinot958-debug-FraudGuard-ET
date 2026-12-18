@@ -131,4 +131,7 @@ Cheki is temporary, not an official bank API. A decoded or parsed receipt, an
 HTTP success, a timeout, or any unavailable/invalid response is never treated as
 a confirmed payment. Only Cheki's explicit verification response can produce a
 verified result; all outcomes and provider/bank details are saved to transaction
-history.
+history. If the provider does not return an amount, FraudGuard compares the
+amount extracted by on-device OCR with the amount the user confirms and flags a
+difference for manual review. OCR can be inaccurate, so this signal is not proof
+of manipulation and cannot confirm that a payment occurred.
