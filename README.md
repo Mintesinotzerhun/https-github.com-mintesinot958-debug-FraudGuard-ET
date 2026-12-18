@@ -54,6 +54,19 @@ locally. Starting the local backend above does not change the app's endpoint.
 
 Keep the generated `JWT_SECRET` private. The PostgreSQL database stores app records, and the mounted disk stores uploaded education media across service restarts and deploys.
 
+### Gemini AI assistant
+
+The AI assistant and AI-generated education summaries use Google's stable
+Gemini 4 Hydrogen model. Set `GEMINI_API_KEY` in the Render service environment;
+for local backend runs, set it in `backend/.env`. Create/manage the key in
+[Google AI Studio](https://aistudio.google.com/apikey). Keep it server-side:
+never put it in Flutter code or commit it to Git.
+
+AI chat messages are sent to Google Gemini to generate replies. Do not enter
+passwords, PINs, OTPs, or sensitive account details. Review Google's current
+data-use terms for your API tier; free-tier prompts may be used to improve
+Google products.
+
 ### Email verification and password reset
 
 Configure these environment variables on the backend to send signup verification

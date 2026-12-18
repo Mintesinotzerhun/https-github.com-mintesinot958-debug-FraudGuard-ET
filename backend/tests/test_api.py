@@ -70,36 +70,79 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(verified.status_code, 200, verified.text)
         return verified.json()["access_token"]
 
-    def test_ai_uses_groq_when_configured(self) -> None:
+    def test_ai_uses_gemini_when_configured(self) -> None:
         from app.main import _get_ai_response
 
         with (
-            patch("app.main.settings", SimpleNamespace(groq_api_key="test-key")),
+            patch("app.main.settings", SimpleNamespace(gemini_api_key="test-key")),
             patch(
-                "app.main._ask_groq",
+                "app.main._ask_gemini",
                 new_callable=AsyncMock,
-                return_value="Stay safe.",
-            ) as ask_groq,
+                return_value="ደህንነትዎን ይጠብቁ።",
+            ) as ask_gemini,
         ):
             response = asyncio.run(_get_ai_response("Check a payment"))
 
-        self.assertEqual(response, "Stay safe.")
-        ask_groq.assert_awaited_once_with("Check a payment")
+        self.assertEqual(response, "ደህንነትዎን ይጠብቁ።")
+        ask_gemini.assert_awaited_once_with("Check a payment", "test-key")
 
-    def test_ai_requires_a_groq_key(self) -> None:
+    def test_ai_requires_a_gemini_key(self) -> None:
         from fastapi import HTTPException
         from app.main import _get_ai_response
 
         with (
-            patch("app.main.settings", SimpleNamespace(groq_api_key=None)),
-            patch("app.main._ask_groq", new_callable=AsyncMock) as ask_groq,
+            patch("app.main.settings", SimpleNamespace(gemini_api_key=None)),
+            patch("app.main._ask_gemini", new_callable=AsyncMock) as ask_gemini,
             self.assertRaises(HTTPException) as raised,
         ):
             asyncio.run(_get_ai_response("Check a payment"))
 
         self.assertEqual(raised.exception.status_code, 503)
-        self.assertIn("GROQ_API_KEY", raised.exception.detail)
-        ask_groq.assert_not_awaited()
+        self.assertIn("GEMINI_API_KEY", raised.exception.detail)
+        ask_gemini.assert_not_awaited()
+
+    def test_gemini_request_uses_amharic_language_instruction(self) -> None:
+        from app.main import (
+            _GEMINI_MODEL,
+            _GEMINI_SYSTEM_INSTRUCTION,
+            _ask_gemini,
+        )
+
+        client = AsyncMock()
+        client.__aenter__.return_value = client
+        client.__aexit__.return_value = False
+        client.post.return_value = SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "ደህንነትዎን "},
+                                {"text": "ይጠብቁ።"},
+                            ],
+                        },
+                    },
+                ],
+            },
+        )
+        with patch("app.main.httpx.AsyncClient", return_value=client):
+            response = asyncio.run(
+                _ask_gemini("ይህ መልዕክት አጠራጣሪ ነው?", "test-key")
+            )
+
+        self.assertEqual(response, "ደህንነትዎን ይጠብቁ።")
+        request = client.post.await_args
+        self.assertEqual(
+            request.args[0],
+            f"https://generativelanguage.googleapis.com/v1beta/models/{_GEMINI_MODEL}:generateContent",
+        )
+        self.assertEqual(request.kwargs["headers"]["x-goog-api-key"], "test-key")
+        self.assertIn("Amharic", _GEMINI_SYSTEM_INSTRUCTION)
+        self.assertEqual(
+            request.kwargs["json"]["contents"][0]["parts"][0]["text"],
+            "ይህ መልዕክት አጠራጣሪ ነው?",
+        )
 
     def test_health_and_registration(self) -> None:
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})

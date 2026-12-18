@@ -140,6 +140,14 @@ class _ScamScreenState extends State<ScamScreen> {
             style: theme.textTheme.headlineSmall
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),
+          if (_isChatMode) ...[
+            const SizedBox(height: 8),
+            Text(
+              L.t('ai_privacy_notice'),
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
           if (!kIsWeb &&
               Theme.of(context).platform == TargetPlatform.android) ...[
             const SizedBox(height: 12),

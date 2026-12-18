@@ -26,6 +26,8 @@ services:
         generateValue: true
       - key: ADMIN_EMAILS
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
 
 databases:
   - name: fraudguard-db

@@ -491,6 +491,8 @@ class L {
       'tip_pause_if_pressured':
           'If pressured, pause and contact the provider using a trusted phone number.',
       'ai_voice_assistant': 'AI Voice Assistant',
+      'ai_privacy_notice':
+          'Your message is sent to Google Gemini for a reply. Do not include passwords, PINs, OTPs, or sensitive account details.',
       'message_analyzer': 'Message Analyzer',
       'connection_error': 'Connection Error: Is the backend server running?',
       'scan_payment_sms': 'Scan payment SMS',
@@ -1062,6 +1064,8 @@ class L {
           'ባልጠበቁት መልዕክት ውስጥ ያሉ ሊንኮችን አይክፈቱ። የአቅራቢውን ይፋዊ መተግበሪያ ይክፈቱ ወይም የሚያውቁትን አድራሻ በቀጥታ ይጻፉ።',
       'tip_pause_if_pressured': 'ጫና ከተደረገብዎ ይቆዩና በሚታመን ስልክ ቁጥር አቅራቢውን ያነጋግሩ።',
       'ai_voice_assistant': 'የAI ድምፅ ረዳት',
+      'ai_privacy_notice':
+          'መልዕክትዎ ምላሽ ለማግኘት ወደ Google Gemini ይላካል። የይለፍ ቃል፣ PIN፣ OTP ወይም ሚስጥራዊ የመለያ መረጃ አያስገቡ።',
       'message_analyzer': 'የመልዕክት ተንታኝ',
       'connection_error': 'የግንኙነት ስህተት፦ የአገልጋዩ ፕሮግራም እየሰራ ነው?',
       'scan_payment_sms': 'የክፍያ SMS ይቃኙ',

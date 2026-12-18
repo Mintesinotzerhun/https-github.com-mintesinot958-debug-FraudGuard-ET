@@ -1428,52 +1428,89 @@ def complete_password_reset(
 class ChatRequest(BaseModel):
     message: str
 
-async def _ask_groq(prompt: str) -> str:
+class GeminiProviderError(RuntimeError):
+    pass
+
+
+_GEMINI_MODEL = "gemini-4-hydrogen"
+_GEMINI_SYSTEM_INSTRUCTION = (
+    "You are FraudGuard AI, a digital-payment safety assistant for Ethiopia. "
+    "Answer in the same language as the user's message. If it is Amharic, "
+    "reply in clear, natural Amharic. Keep answers brief, under 35 words. "
+    "Never ask for PINs, passwords, or OTPs. A receipt image or message alone "
+    "does not prove a payment; advise checking the official bank or provider."
+)
+
+
+async def _ask_gemini(prompt: str, api_key: str) -> str:
     async with httpx.AsyncClient(timeout=30.0) as client:
         response = await client.post(
-            "https://api.groq.com/openai/v1/chat/completions",
+            f"https://generativelanguage.googleapis.com/v1beta/models/{_GEMINI_MODEL}:generateContent",
             headers={
-                "Authorization": f"Bearer {settings.groq_api_key}",
+                "x-goog-api-key": api_key,
                 "Content-Type": "application/json",
             },
             json={
-                "model": "openai/gpt-oss-20b",
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 400,
+                "systemInstruction": {
+                    "parts": [{"text": _GEMINI_SYSTEM_INSTRUCTION}],
+                },
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"maxOutputTokens": 400},
             },
         )
     if response.status_code >= 400:
-        raise RuntimeError(f"Groq HTTP {response.status_code}: {response.text[:200]}")
-    message = response.json()["choices"][0]["message"]["content"]
-    if isinstance(message, str) and message.strip():
-        return message.strip()
-    raise RuntimeError("Groq returned an empty response")
+        raise GeminiProviderError(f"Gemini returned HTTP {response.status_code}.")
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise GeminiProviderError("Gemini returned invalid JSON.") from exc
+    if not isinstance(body, dict):
+        raise GeminiProviderError("Gemini returned an invalid response.")
+    candidates = body.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise GeminiProviderError("Gemini returned no response candidates.")
+    candidate = candidates[0]
+    if not isinstance(candidate, dict):
+        raise GeminiProviderError("Gemini returned an invalid response candidate.")
+    content = candidate.get("content")
+    if not isinstance(content, dict) or not isinstance(content.get("parts"), list):
+        raise GeminiProviderError("Gemini returned no text content.")
+    parts = content["parts"]
+    message = "".join(
+        part["text"]
+        for part in parts or []
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    ).strip()
+    if message:
+        return message
+    raise GeminiProviderError("Gemini returned an empty response.")
 
 
 async def _get_ai_response(prompt: str) -> str:
-    """Generate an AI response using Groq."""
-    if not settings.groq_api_key:
+    """Generate an AI response using Gemini."""
+    api_key = settings.gemini_api_key
+    if not api_key:
         raise HTTPException(
             status_code=503,
-            detail="AI is not configured. Set GROQ_API_KEY in backend/.env and restart the backend.",
+            detail="AI is not configured. Set GEMINI_API_KEY in the backend environment.",
         )
     try:
-        return await _ask_groq(prompt)
+        return await _ask_gemini(prompt, api_key)
     except httpx.TimeoutException as exc:
         raise HTTPException(
             status_code=504,
-            detail="Groq did not respond in time. Please try again.",
+            detail="Gemini did not respond in time. Please try again.",
         ) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=502,
-            detail="Could not connect to Groq. Check the backend's internet connection.",
+            detail="Could not connect to Gemini. Check the backend's internet connection.",
         ) from exc
-    except Exception as exc:
-        print(f"Groq AI provider failed: {exc}")
+    except GeminiProviderError as exc:
+        logger.warning("Gemini AI provider returned an unusable response: %s", exc)
         raise HTTPException(
             status_code=503,
-            detail="Groq AI service is temporarily unavailable. Check the API key and model access, then try again.",
+            detail="Gemini AI service is temporarily unavailable. Check the API key and model access, then try again.",
         ) from exc
 
 
