@@ -4,6 +4,7 @@ import 'package:eth_fraud_guard/main.dart';
 import 'package:eth_fraud_guard/l10n.dart';
 import 'package:eth_fraud_guard/screens/onboarding_screen.dart';
 import 'package:eth_fraud_guard/screens/offline_safety_screen.dart';
+import 'package:eth_fraud_guard/screens/verify_screen.dart';
 import 'package:eth_fraud_guard/services/backend_api.dart';
 import 'package:eth_fraud_guard/services/speech_locale.dart';
 import 'package:eth_fraud_guard/widgets/risk_flag.dart';
@@ -206,6 +207,111 @@ void main() {
       find.textContaining('ደረሰኝን ለማረጋገጥ'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('receipt mismatch shows both recipient names', (tester) async {
+    L.lang = 'en';
+    BackendApi.instance.logout();
+    addTearDown(() => L.lang = 'am');
+    final client = MockClient((request) async {
+      if (request.url.path == '/transactions/verify') {
+        return http.Response(
+          jsonEncode({
+            'verification_status': 'unverified',
+            'risk_score': 80,
+            'risk_level': 'high',
+            'reasons': [
+              'The issuing bank confirmed this receipt.',
+              'Provider recipient does not match the intended recipient.',
+              'R22: The provider recipient does not match the intended recipient.',
+            ],
+            'verification_details': {
+              'verification_status': 'not_verified',
+              'recipient_verification': {
+                'status': 'mismatch',
+                'expected_recipient': 'OCR name',
+                'actual_recipient': 'Provider name',
+              },
+            },
+          }),
+          201,
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: VerifyScreen())),
+      );
+      await tester.pumpAndSettle();
+
+      final fields = find.byType(TextField);
+      await tester.ensureVisible(fields.first);
+      await tester.enterText(fields.first, 'receipt-reference');
+      await tester.ensureVisible(fields.last);
+      await tester.enterText(fields.last, 'OCR name');
+      final checkButton = find.text(L.t('check').toUpperCase());
+      await tester.ensureVisible(checkButton);
+      await tester.tap(checkButton);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Expected recipient name: OCR name'),
+          findsOneWidget);
+      expect(find.textContaining('Provider returned: Provider name'),
+          findsOneWidget);
+      expect(
+        find.textContaining(L.t('receipt_confirmed_but_recipient_mismatch')),
+        findsOneWidget,
+      );
+    }, () => client);
+  });
+
+  testWidgets('provider outage is explained as inconclusive, not fraud',
+      (tester) async {
+    L.lang = 'en';
+    BackendApi.instance.logout();
+    addTearDown(() => L.lang = 'am');
+    final client = MockClient((request) async {
+      if (request.url.path == '/transactions/verify') {
+        return http.Response(
+          jsonEncode({
+            'verification_status': 'unverified',
+            'risk_score': 35,
+            'risk_level': 'medium',
+            'reasons': ['The CBE receipt service is unavailable.'],
+            'verification_details': {
+              'verification_status': 'connection_error',
+            },
+          }),
+          201,
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: VerifyScreen())),
+      );
+      await tester.pumpAndSettle();
+
+      final fields = find.byType(TextField);
+      await tester.ensureVisible(fields.first);
+      await tester.enterText(fields.first, 'receipt-reference');
+      final checkButton = find.text(L.t('check').toUpperCase());
+      await tester.ensureVisible(checkButton);
+      await tester.tap(checkButton);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining(L.t('verification_unavailable_note')),
+          findsOneWidget);
+      expect(
+        find.textContaining('Suspicious payment activity detected'),
+        findsNothing,
+      );
+      expect(find.textContaining(L.t('risk_score_caveat')), findsOneWidget);
+    }, () => client);
   });
 
   testWidgets('risk flags use low, medium, and high score thresholds',

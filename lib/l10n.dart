@@ -116,7 +116,18 @@ class L {
       'escalation_submitted': 'Case sent to the review team.',
       'expected_recipient': 'Expected recipient name',
       'recipient_verification_note':
-          'Compared with the recipient returned by the payment provider.',
+          'Review this name carefully; scanned text may be inaccurate. It is compared with the provider’s recipient.',
+      'recipient_check': 'Recipient comparison',
+      'provider_returned_recipient': 'Provider returned',
+      'recipient_mismatch_review_note':
+          'A scanned or entered name may be incorrect. Review both names before deciding; a mismatch alone does not prove fraud.',
+      'receipt_confirmed_but_recipient_mismatch':
+          'The provider confirmed a receipt, but its recipient does not match the intended recipient.',
+      'verification_unavailable_note':
+          'The provider could not check this receipt. This result is inconclusive, not proof of fraud. Retry later or confirm with your bank.',
+      'not_provided': 'Not provided',
+      'not_returned': 'Not returned',
+      'risk_score_caveat': 'This is a warning estimate, not proof of fraud.',
       'detection_feedback': 'Give feedback on this result',
       'feedback_type': 'Your feedback',
       'feedback_false_positive': 'This warning is incorrect',
@@ -710,7 +721,19 @@ class L {
       'submit_escalation': 'ማስተላለፊያ ላክ',
       'escalation_submitted': 'ጉዳዩ ለግምገማ ቡድኑ ተልኳል።',
       'expected_recipient': 'የሚጠበቀው ተቀባይ ስም',
-      'recipient_verification_note': 'ከክፍያ አቅራቢው ከተመለሰው ተቀባይ ጋር ይነጻጸራል።',
+      'recipient_verification_note':
+          'ይህን ስም በጥንቃቄ ይመልከቱ፤ ከተቃኘ ጽሑፍ የተወሰደው ስም ሊሳሳት ይችላል። ከአቅራቢው ተቀባይ ጋር ይነጻጸራል።',
+      'recipient_check': 'የተቀባይ ስም ንጽጽር',
+      'provider_returned_recipient': 'አቅራቢው የመለሰው',
+      'recipient_mismatch_review_note':
+          'ከተቃኘ ወይም ከተጻፈው ስም አንዱ ስህተት ሊሆን ይችላል። ከመወሰንዎ በፊት ሁለቱንም ስሞች ይመልከቱ፤ አለመዛመድ ብቻውን ማጭበርበርን አያረጋግጥም።',
+      'receipt_confirmed_but_recipient_mismatch':
+          'አቅራቢው ደረሰኝ አረጋግጧል፤ ነገር ግን ተቀባዩ ከሚጠበቀው ተቀባይ ጋር አይዛመድም።',
+      'verification_unavailable_note':
+          'አቅራቢው ይህን ደረሰኝ ማረጋገጥ አልቻለም። ይህ ውጤት የማያረጋግጥ ነው፤ ማጭበርበር መሆኑን አያረጋግጥም። በኋላ እንደገና ይሞክሩ ወይም ከባንክዎ ጋር ያረጋግጡ።',
+      'not_provided': 'አልተገለጸም',
+      'not_returned': 'አልተመለሰም',
+      'risk_score_caveat': 'ይህ የማስጠንቀቂያ ግምት ነው፤ ማጭበርበር መሆኑን አያረጋግጥም።',
       'detection_feedback': 'ስለዚህ ውጤት አስተያየት ይስጡ',
       'feedback_type': 'አስተያየትዎ',
       'feedback_false_positive': 'ይህ ማስጠንቀቂያ ትክክል አይደለም',

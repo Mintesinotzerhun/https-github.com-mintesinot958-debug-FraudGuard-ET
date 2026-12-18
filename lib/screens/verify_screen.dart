@@ -436,8 +436,10 @@ class _VerifyScreenState extends State<VerifyScreen> {
         if (score >= 20 || triggered.isNotEmpty) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-                content: Text(
-                    'Suspicious payment activity detected (risk $score/100). Review the triggered rules below.')),
+              content: Text(
+                '${L.t('risk')}: $score/100. ${L.t('risk_score_caveat')}',
+              ),
+            ),
           );
         }
       }
@@ -480,11 +482,28 @@ class _VerifyScreenState extends State<VerifyScreen> {
                     ? Colors.orange
                     : Colors.red
           );
-    final reasons = r == null
+    final rawReasons = r == null
         ? <String>[]
         : (r['reasons'] as List<dynamic>)
-            .map((item) => L.reason(item.toString()))
+            .map((item) => item.toString())
             .toList();
+    final recipientVerification = verificationDetails['recipient_verification'];
+    final recipientStatus = recipientVerification is Map<String, dynamic>
+        ? recipientVerification['status']?.toString()
+        : null;
+    final recipientMismatch = recipientStatus == 'mismatch';
+    final providerConfirmedReceipt = rawReasons
+        .any((reason) => reason == 'The issuing bank confirmed this receipt.');
+    final reasons = rawReasons
+        .where((reason) => !(recipientMismatch &&
+            (reason == 'The issuing bank confirmed this receipt.' ||
+                reason ==
+                    'Provider recipient does not match the intended recipient.')))
+        .map(L.reason)
+        .toList();
+    if (recipientMismatch && providerConfirmedReceipt) {
+      reasons.add(L.t('receipt_confirmed_but_recipient_mismatch'));
+    }
     for (final field in const [
       ('amount', 'bank_amount'),
       ('senderName', 'sender'),
@@ -517,12 +536,21 @@ class _VerifyScreenState extends State<VerifyScreen> {
         );
       }
     }
-    final recipientVerification = verificationDetails['recipient_verification'];
     if (recipientVerification is Map<String, dynamic>) {
+      final expected = recipientVerification['expected_recipient']?.toString();
+      final actual = recipientVerification['actual_recipient']?.toString();
       reasons.add(
-        'Recipient check: ${recipientVerification['status']}'
-        '${recipientVerification['actual_recipient'] == null ? '' : ' • ${recipientVerification['actual_recipient']}'}',
+        '${L.t('recipient_check')}: ${recipientVerification['status']}\n'
+        '${L.t('expected_recipient')}: ${expected ?? L.t('not_provided')}\n'
+        '${L.t('provider_returned_recipient')}: ${actual ?? L.t('not_returned')}',
       );
+      if (recipientMismatch) {
+        reasons.add(L.t('recipient_mismatch_review_note'));
+      }
+    }
+    if (externalStatus == 'unable_to_verify' ||
+        externalStatus == 'connection_error') {
+      reasons.add(L.t('verification_unavailable_note'));
     }
     final manipulationAnalysis =
         verificationDetails['receipt_manipulation_analysis'];
