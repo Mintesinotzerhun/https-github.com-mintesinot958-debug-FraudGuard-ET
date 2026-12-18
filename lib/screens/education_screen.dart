@@ -14,6 +14,7 @@ class EducationScreen extends StatefulWidget {
 
 class _EducationScreenState extends State<EducationScreen> {
   late Future<List<Map<String, dynamic>>> _content;
+  late Future<List<Map<String, dynamic>>> _reports;
 
   @override
   void initState() {
@@ -24,7 +25,106 @@ class _EducationScreenState extends State<EducationScreen> {
   void _refresh() {
     setState(() {
       _content = BackendApi.instance.listEducation();
+      _reports = BackendApi.instance.communityReports();
     });
+  }
+
+  String _reportCategoryLabel(String category) => L.t(switch (category) {
+        'phishing' => 'report_type_phishing',
+        'fake_receipt' => 'report_type_fake_receipt',
+        'impersonation' => 'report_type_impersonation',
+        'other' => 'report_type_other',
+        _ => category,
+      });
+
+  Widget _publishedReportsSection() {
+    final theme = Theme.of(context);
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _reports,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (snapshot.hasError) {
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text('${L.t('error_prefix')}: ${snapshot.error}'),
+          );
+        }
+
+        final reports = (snapshot.data ?? const <Map<String, dynamic>>[])
+            .where((report) => report['status'] == 'published')
+            .toList();
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                L.t('published_community_reports'),
+                style: theme.textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              if (reports.isEmpty)
+                Text(L.t('no_published_community_reports'))
+              else
+                for (final report in reports)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.report_outlined),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  report['title'] as String? ?? '',
+                                  style: theme.textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _reportCategoryLabel(
+                              report['category']?.toString() ?? 'other',
+                            ),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(report['description'] as String? ?? ''),
+                          if (report['provider'] is String &&
+                              (report['provider'] as String).isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              '${L.t('provider')}: ${report['provider']}',
+                            ),
+                          ],
+                          if (report['indicator'] is String &&
+                              (report['indicator'] as String).isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            SelectableText(
+                              '${L.t('indicator')}: ${report['indicator']}',
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -43,8 +143,17 @@ class _EducationScreenState extends State<EducationScreen> {
                 return const Center(child: CircularProgressIndicator());
               }
               if (snapshot.hasError) {
-                return Center(
-                    child: Text('${L.t('error_prefix')}: ${snapshot.error}'));
+                return ListView(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        '${L.t('error_prefix')}: ${snapshot.error}',
+                      ),
+                    ),
+                    _publishedReportsSection(),
+                  ],
+                );
               }
               if (!snapshot.hasData || snapshot.data!.isEmpty) {
                 return ListView(
@@ -68,14 +177,18 @@ class _EducationScreenState extends State<EducationScreen> {
                           label: Text(L.t('post_education_content')),
                         ),
                       ),
+                    _publishedReportsSection(),
                   ],
                 );
               }
 
               return ListView.builder(
                 padding: const EdgeInsets.all(16),
-                itemCount: snapshot.data!.length,
+                itemCount: snapshot.data!.length + 1,
                 itemBuilder: (context, index) {
+                  if (index == snapshot.data!.length) {
+                    return _publishedReportsSection();
+                  }
                   final item = snapshot.data![index];
                   final postType = item['post_type'] as String? ?? 'video';
                   final imageUrl = item['image_url'] as String?;

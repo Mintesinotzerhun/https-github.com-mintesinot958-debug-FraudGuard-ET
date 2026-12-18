@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:eth_fraud_guard/main.dart';
 import 'package:eth_fraud_guard/l10n.dart';
+import 'package:eth_fraud_guard/screens/education_screen.dart';
 import 'package:eth_fraud_guard/screens/onboarding_screen.dart';
 import 'package:eth_fraud_guard/screens/offline_safety_screen.dart';
 import 'package:eth_fraud_guard/screens/verify_screen.dart';
@@ -311,6 +312,53 @@ void main() {
         findsNothing,
       );
       expect(find.textContaining(L.t('risk_score_caveat')), findsOneWidget);
+    }, () => client);
+  });
+
+  testWidgets('Learn shows published community reports only', (tester) async {
+    L.lang = 'en';
+    BackendApi.instance.logout();
+    addTearDown(() => L.lang = 'am');
+    final client = MockClient((request) async {
+      if (request.url.path == '/community/reports') {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': 1,
+              'category': 'phishing',
+              'title': 'Published safety report',
+              'description': 'A published warning for the community.',
+              'indicator': 'example.test',
+              'provider': 'Example Bank',
+              'status': 'published',
+              'created_at': '2026-12-18T10:00:00Z',
+            },
+            {
+              'id': 2,
+              'category': 'fake_receipt',
+              'title': 'Pending report',
+              'description': 'This report is still under review.',
+              'indicator': null,
+              'provider': null,
+              'status': 'pending',
+              'created_at': '2026-12-18T10:00:00Z',
+            },
+          ]),
+          200,
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: EducationScreen())),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Published safety report'), findsOneWidget);
+      expect(find.text('Pending report'), findsNothing);
+      expect(find.text(L.t('published_community_reports')), findsOneWidget);
     }, () => client);
   });
 
