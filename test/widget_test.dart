@@ -5,6 +5,7 @@ import 'package:eth_fraud_guard/l10n.dart';
 import 'package:eth_fraud_guard/screens/onboarding_screen.dart';
 import 'package:eth_fraud_guard/screens/offline_safety_screen.dart';
 import 'package:eth_fraud_guard/services/backend_api.dart';
+import 'package:eth_fraud_guard/services/speech_locale.dart';
 import 'package:eth_fraud_guard/widgets/risk_flag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   test('Amharic is the initial app language', () {
     expect(L.lang, 'am');
+  });
+
+  test('speech uses Amharic voice for Amharic responses', () {
+    expect(speechLocaleForText('ደህንነትዎን ይጠብቁ።'), 'am-ET');
+    expect(speechLocaleForText('Stay safe.'), 'en-US');
   });
 
   test('backend init ignores and removes a previously saved URL', () async {

@@ -5,6 +5,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import '../l10n.dart';
 import '../services/backend_api.dart';
 import '../services/fraud_engine.dart';
+import '../services/speech_locale.dart';
 import 'sms_monitor_screen.dart';
 import '../widgets/result_card.dart';
 
@@ -81,7 +82,7 @@ class _ScamScreenState extends State<ScamScreen> {
         final response = await BackendApi.instance.aiChat(text);
         if (mounted) {
           setState(() => aiResponse = response);
-          if (!kIsWeb) await _tts.speak(response);
+          if (!kIsWeb) await _speakResponse(response);
         }
       } else {
         final out = FraudEngine.checkMessage(text);
@@ -108,6 +109,31 @@ class _ScamScreenState extends State<ScamScreen> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _speakResponse(String text) async {
+    if (kIsWeb) return;
+
+    try {
+      final language = speechLocaleForText(text);
+      if (await _tts.isLanguageAvailable(language) != true) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(L.t('speech_voice_unavailable'))),
+          );
+        }
+        return;
+      }
+
+      await _tts.setLanguage(language);
+      await _tts.speak(text);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(L.t('speech_playback_failed'))),
+        );
+      }
     }
   }
 
@@ -243,7 +269,7 @@ class _ScamScreenState extends State<ScamScreen> {
                                 ?.copyWith(fontWeight: FontWeight.bold)),
                         const Spacer(),
                         IconButton(
-                            onPressed: () => _tts.speak(aiResponse!),
+                            onPressed: () => _speakResponse(aiResponse!),
                             icon: const Icon(Icons.volume_up, size: 20)),
                       ],
                     ),

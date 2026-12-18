@@ -500,6 +500,9 @@ class L {
       'thinking': 'THINKING...',
       'ask_fraudguard_ai': 'ASK FRAUDGUARD AI',
       'ai_response': 'AI RESPONSE',
+      'speech_voice_unavailable':
+          'This voice is not installed. Check your device Text-to-speech settings.',
+      'speech_playback_failed': 'Could not play the spoken response.',
       'unsafe_receipt_link':
           'This receipt link looks unsafe, so it was not opened.',
       'receipt_open_fail': 'Could not open the receipt page.',
@@ -1073,6 +1076,9 @@ class L {
       'thinking': 'በማሰብ ላይ...',
       'ask_fraudguard_ai': 'FRAUDGUARD AIን ይጠይቁ',
       'ai_response': 'የAI ምላሽ',
+      'speech_voice_unavailable':
+          'ይህ ድምፅ አልተጫነም። የስልክዎን የጽሑፍ-ወደ-ድምፅ ቅንብር ይመልከቱ።',
+      'speech_playback_failed': 'የድምፅ ምላሹን ማጫወት አልተቻለም።',
       'unsafe_receipt_link': 'ይህ የደረሰኝ ሊንክ አጠራጣሪ ስለሆነ አልተከፈተም።',
       'receipt_open_fail': 'የደረሰኙን ገጽ መክፈት አልተቻለም።',
       'ocr_unavailable_browser':
